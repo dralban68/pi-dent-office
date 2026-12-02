@@ -12,7 +12,8 @@ parameter schema and an `execute` function, and a command with a name, a descrip
 handler that receives the text after the command name. `execute` receives the parameters, an
 abort signal, an update callback that shows a partial result in the UI, and a context that says
 whether the session has a UI (`hasUI`) and gives `notify`, which shows a message at a level
-(`info`, `warning`, `error`) in the UI. `execute` returns `content` (text for the model) and
+(`info`, `warning`, `error`) in the UI, and `confirm(title, message)`, which asks the user yes or
+no and resolves to a boolean. `execute` returns `content` (text for the model) and
 `details` (structured data). An error thrown by `execute` reaches the model as a tool error
 carrying the error's message. The host fires `session_start` when a session starts.
 
@@ -70,18 +71,29 @@ check is the tool error:
 2. `action` is an action of `service`, else `Office: <service> has no action <action>; use one of <actions>`,
    where `<actions>` lists the service's actions in the order of [actions](#actions), joined by `, `.
 3. `account`, when present, is an account kind, else `Office: account must be one of work, personal`.
-4. Each parameter the action requires is present and, for a string, not empty after trimming,
-   else `Office: <service>.<action> requires <parameter>`, naming the first missing one in the
-   order of the action's row. An array parameter that is required is present when it has at least
-   one element.
-5. `count` is an integer from 1 to 50, else `Office: count must be an integer from 1 to 50`.
-6. `start` and `end`, when present, parse as date-times [ISO 8601], else
+4. Each parameter the action requires is present, else `Office: <service>.<action> requires <parameter>`,
+   naming the first missing one in the order of the action's row. A string is present when it is
+   not empty after trimming (`content`: when it is not empty), an array when one of its elements is
+   such a string, a boolean or number when it is given.
+5. No parameter naming a path segment (`id`, `folder`, `teamId`, `channelId`, `chatId`, `siteId`,
+   `driveId`) is `.` or `..`, else `Office: <parameter> must not be . or ..`; no `/`-separated
+   segment of `path` is `.` or `..`, else `Office: path must not contain . or .. segments`; for
+   `upload_file`, `path` has a non-empty segment, else `Office: path must name a file`.
+6. `count`, when the action uses it, is an integer from 1 to 50, else
+   `Office: count must be an integer from 1 to 50`.
+7. `start` and `end`, when the action uses them, are date-times [ISO 8601] of the form
+   `YYYY-MM-DDThh:mm[:ss[.fff]][Z|±hh:mm]` naming an existing date and time, else
    `Office: <parameter> must be an ISO 8601 date-time`; when both are present and both carry an
    offset or `Z`, `end` is after `start`, else `Office: end must be after start`.
-7. `response`, when the action uses it, is `accept`, `decline` or `tentative`, else
+8. `response`, when the action uses it, is `accept`, `decline` or `tentative`, else
    `Office: response must be one of accept, decline, tentative`.
+9. `update_event` uses at least one of `subject`, `start`, `end`, `attendees`, `body` and
+   `location`, else `Office: calendar.update_event requires at least one of subject, start, end, attendees, body, location`.
 
-String parameters are trimmed before use. Parameters an action does not use are ignored.
+String parameters other than `content` are trimmed before use. A parameter is used by an action
+when its row in [actions](#actions) lists it under Requires or Uses; `service`, `action` and
+`account` are used by every action. Given parameters an action does not use are not sent; the
+result names them ([tool result](#result)).
 
 ### 2.3 Account choice {#account-choice}
 
@@ -92,7 +104,23 @@ and `sharepoint.list_sites` are the tool error
 `Office: <service>.<action> is not available for personal accounts`, checked after
 [validation](#validation) and before sign-in.
 
-### 2.4 Test seam {#test-seam}
+### 2.4 Write confirmation {#write-confirmation}
+
+A write is `send_message`, `reply_message`, `create_event`, `update_event`, `delete_event`,
+`respond_event`, `send_channel_message`, `send_chat_message` or `upload_file`. When
+`office.confirmWrites` ([configuration](#configuration)) is `true`, after
+[account choice](#account-choice) and before sign-in:
+
+- With a UI, the tool MUST ask through the host's confirm dialog, titled `Office: confirm write`,
+  with a message of the line `<service>.<action> (<kind> account)` followed by one line
+  `<parameter>: <value>` per used, given parameter in the order of the
+  [registration](#registration) table (arrays joined by `, `, each value cut at 200 UTF-16 code units
+  with `…`). A refusal is the tool error `Office: <service>.<action> was not confirmed by the user`.
+- Without a UI, the tool error is `Office: <service>.<action> needs confirmation, but there is no UI`.
+
+With `office.confirmWrites` `false`, writes run without asking.
+
+### 2.5 Test seam {#test-seam}
 
 The library MUST provide a factory that builds the tool and the command from these options:
 
@@ -141,10 +169,7 @@ as `contentType` `Text` and save the message to Sent Items.
 
 `list_events` MUST send `startDateTime` and `endDateTime` as UTC [ISO 8601] date-times; `start`
 defaults to the current time and `end` to `start` plus 7 days. It MUST order by
-`start/dateTime` and send `Prefer: outlook.timezone="UTC"`; so MUST `get_event`. An
-`update_event` with none of its used parameters is the tool error
-`Office: calendar.update_event requires at least one field to change`, checked after
-[validation](#validation). `update_event` MUST send only the fields given; `attendees` replaces the
+`start/dateTime` and send `Prefer: outlook.timezone="UTC"`; so MUST `get_event`. `update_event` MUST send only the fields given; `attendees` replaces the
 attendee list. Attendees are sent as `required`. `respond_event` MUST send `sendResponse: true` and
 `body` as the comment. `online` sends `isOnlineMeeting: true` with provider `teamsForBusiness`.
 In `create_event` and `update_event`, a `start` or `end` without an offset is sent as given with
@@ -183,7 +208,8 @@ is given, else `/me/drive` (the user's OneDrive).
 header. It returns the content as text only when the item's size is at most 1048576 bytes and the
 content decodes as UTF-8 [RFC 3629] without a NUL character; otherwise the result holds the item's
 metadata and the line `Not shown: <reason>; open <webUrl>`, where `<reason>` is
-`larger than 1048576 bytes` or `not a text file`. `upload_file` MUST send `content` untrimmed as UTF-8 and
+`larger than 1048576 bytes` or `not a text file`; the download MUST be abandoned once more than
+1048576 bytes arrived. `upload_file` MUST send `content` untrimmed as UTF-8 and
 MUST refuse, before sign-in, with the tool error `Office: content exceeds 4194304 bytes`, content
 longer than 4194304 bytes in UTF-8. The text of `read_file` keeps its white space: only line endings
 are normalised to line feeds and invisible characters removed, then it is cut as a body is
@@ -204,7 +230,8 @@ end with ` (check the account's permissions and office.scopes)`; on 429 or 503 w
 `Office: <service>.<action> failed: network error: <message>`. An aborted signal is the tool error
 `Office: cancelled`. The tool MUST NOT retry a request.
 
-No tool result, error, notification or update MUST contain an access token or a refresh token.
+A tool result, error, notification, update or log line MUST NOT contain an access token or a
+refresh token.
 
 ## 5. Sign-in {#sign-in}
 
@@ -218,7 +245,7 @@ the call's account kind ([account choice](#account-choice), [configuration](#con
    `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` with `grant_type`
    `refresh_token` and the configured scopes; the new tokens are stored. When the token endpoint
    answers `invalid_grant`, the account is removed from the store and step 3 follows; any other
-   failure is the tool error `Office: sign-in failed: <error>: <error_description>`.
+   failure is the tool error of [sign-in errors](#sign-in-errors).
 3. Otherwise a [device sign-in](#device-sign-in) is needed.
 
 ### 5.2 Device sign-in {#device-sign-in}
@@ -245,27 +272,56 @@ When a call needs a device sign-in:
   on.
 - Without a UI, the tool error is the prompt followed by ` Then call Office again.`
 
-A device sign-in that ends without tokens is the tool error of every call waiting on it:
-`Office: sign-in failed: <error>` for a token endpoint error (`authorization_declined`,
-`expired_token`, …), `Office: sign-in failed: the code expired` when `expires_in` passed, or
-`Office: sign-in failed: HTTP <status>` for a code request that failed. Its tokens are stored with
-the account's `preferred_username` from the ID token's payload, or, when absent, `unknown`.
+A failed request while polling (a timeout, a network error, a 5xx status, or a body that is not
+JSON) does not end the device sign-in: polling goes on at the current interval until `expires_in`
+passes. A device sign-in that ends without tokens is the tool error of every call waiting on it,
+per [sign-in errors](#sign-in-errors). A device sign-in stopped by `/office logout` ends with
+`Office: sign-in failed: stopped by /office logout`. Its tokens are stored with the account's
+`preferred_username` from the ID token's payload, or, when absent, `unknown`.
 
-### 5.3 Token store {#token-store}
+`expires_in` and `interval` are used when they are finite numbers above 0; otherwise `expires_in`
+is 900 and `interval` 5. A call that joins a running device sign-in shows the prompt with `<m>`
+computed from the time left, rounded up.
+
+A device sign-in has no caller when it was started by a call without a UI that has returned. With
+a UI, its starter's `notify` shows its outcome: `Office: <kind> account signed in as <username>`
+at level `info`, or its error at level `error`; without a UI, its outcome is the next call's: a
+failure is that call's tool error, followed by a new sign-in.
+
+### 5.3 Sign-in errors {#sign-in-errors}
+
+Every sign-in failure is a tool error starting `Office: sign-in failed: `, followed by:
+
+| Failure                                                                   | Text                                                                                                                         |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| An answer of the code or token endpoint with an `error` string            | `<error>`, then `: <first line of error_description>` when that is a non-empty string, cut at 300 UTF-16 code units with `…` |
+| Any other status outside 200–299                                          | `HTTP <status>`                                                                                                              |
+| A code answer without `device_code`, `user_code` or `verification_uri`    | `the code response is incomplete`                                                                                            |
+| A token answer without `access_token`                                     | `no access token`                                                                                                            |
+| `expires_in` passed                                                       | `the code expired`                                                                                                           |
+| Timeout, network error or a body that is not JSON (code request, refresh) | the reason text of [requests and failures](#requests)                                                                        |
+| The token store cannot be written                                         | `cannot write the token store: <code>`, where `<code>` is the file system error code                                         |
+
+### 5.4 Token store {#token-store}
 
 The token store is the file `<home>/.pi/pi-dent/office/tokens.json`: a JSON object
 `{ "version": 1, "accounts": [...] }`, one account per client ID and tenant, each with the fields
 `clientId`, `tenant`, `username`, `accessToken`, `refreshToken` and `expiresAt` (ms since the Unix
 epoch). Accounts of both kinds are kept side by side. The extension MUST create the directory with mode `0700` and write the file with mode
-`0600`, through a temporary file in the same directory renamed over it. A file that is missing counts as holding no account; one that is unparsable, has another
+`0600`, through a temporary file in the same directory renamed over it; a temporary file left by a
+failed write MUST be removed. A file that is missing counts as holding no account; one that is unparsable, has another
 `version` or holds an account without every field above with its type counts as unreadable and
 holding no account; when it exists but cannot be
-used, the next write replaces it and the tool's first `notify` (with a UI) says
-`Office: ignored the unreadable token store <path>`.
+used, the next write replaces it. The first call or command that reads it with a UI shows
+`Office: ignored the unreadable token store <path>` through `notify` at level `warning`, once per
+extension instance; calls without a UI do not use up that notice.
 
 ## 6. Tool result {#result}
 
-The result text starts with the line `Office: <service>.<action> (<kind> account)`, then the action's output:
+The result text starts with the line `Office: <service>.<action> (<kind> account)`; when the call
+gave parameters the action does not use ([validation](#validation)), the next line is
+`Ignored: <parameters>`, naming them in the order of the [registration](#registration) table,
+joined by `, `. Then the action's output:
 
 - A list: one block per item, separated by a blank line, in the order Graph returned them, each
   field on its own line as `<field>: <value>`, fields with no value left out. When Graph's response
@@ -276,14 +332,25 @@ The result text starts with the line `Office: <service>.<action> (<kind> account
 - A write: `Done.`, followed by the created item's `id` and `webUrl` or `webLink`, when Graph
   returns them.
 
-Text from Graph (subjects, names, previews, bodies, message content) is untrusted. HTML MUST be
-reduced to its text, invisible characters (Unicode Cc except tab and line feed, Cf, and the
-variation selectors) MUST be removed, and runs of white space other than line breaks in a body
-collapsed. Chat and channel messages show their content as the field `text`, cleaned as a body. A body is cut at 20000 UTF-16 code units with the line `[cut at 20000 characters]`
-appended. The fields shown per item kind are the implementation's choice; each item MUST show
-its `id`.
+Text from Graph (subjects, names, previews, bodies, message content, file content) is untrusted.
+In every field and body, invisible characters (Unicode Cc except tab and line feed, Cf, and the
+variation selectors) MUST be removed. A field is one line: runs of white space are collapsed to one
+space and the ends trimmed; HTML is reduced to its text only in a search `summary`, and every other
+field keeps `<`, `>` and `&` as they are. A body (a mail or event body, a chat or channel message
+shown as the field `text`) whose Graph `contentType` is `html` is reduced to its text, with a line
+break after each `br`, `p`, `div`, `li`, `tr`, `h1`–`h6` and `blockquote` element; in any body,
+runs of white space other than line feeds are collapsed to one space, runs of three or more line
+feeds to two, and the ends trimmed. File content is only cleaned as [SharePoint](#sharepoint)
+says. A body or file content is cut at 20000 UTF-16 code units with the line
+`[cut at 20000 characters]` appended.
 
-`details` holds `account` (the kind), `service`, `action`, `items` (the listed or single item's fields as an array of
+Each body and file content MUST be enclosed between the lines
+`<<<untrusted <nonce>` and `>>>untrusted <nonce>`, where `<nonce>` is 12 lowercase hexadecimal
+digits drawn at random per call, so text inside cannot forge the result's own lines. The fields
+shown per item kind are the implementation's choice; each item MUST show its `id`. The link of a
+written item is shown as the field `link`.
+
+`details` holds `account` (the kind), `service`, `action`, `ignored` (the ignored parameters), `items` (the listed or single item's fields as an array of
 objects) and `more` (whether the more-items line was shown).
 
 ## 7. Command {#command}
@@ -315,6 +382,7 @@ first `session_start` or first call.
 | `office.scopes`         | array of strings     | the default work scopes below                                           |
 | `office.personalScopes` | array of strings     | the default personal scopes below                                       |
 | `office.defaultAccount` | `work` or `personal` | `PI_DENT_OFFICE_ACCOUNT`, else none                                     |
+| `office.confirmWrites`  | boolean              | `false`                                                                 |
 
 Both kinds use `office.clientId`. The `work` kind uses `office.tenant` and `office.scopes`; the
 `personal` kind uses the tenant `consumers` and `office.personalScopes`. Default work scopes:
@@ -324,10 +392,13 @@ Both kinds use `office.clientId`. The `work` kind uses `office.tenant` and `offi
 `Calendars.ReadWrite`, `Files.ReadWrite.All`. The scopes sent are a kind's scopes plus
 `offline_access`, `openid` and `profile`, each once. A tenant is `common`, `organizations`,
 `consumers`, a UUID, or a domain name. A value of the wrong type or form, and an unknown key, is a
-diagnostic `pi-dent-office: <source>: <message>`, where `<source>` is the file that set it, shown
+diagnostic `pi-dent-office: <source>: office.<key> must be <form>` (`<form>` as the table's type,
+a scope list as `a non-empty array of scope names`), or for unknown keys
+`pi-dent-office: <source>: office has unknown keys <keys>` (`, `-joined, sorted), where `<source>`
+is the file that set it, shown
 through `notify` at level `warning` at `session_start` with a UI, and the setting falls back to its
 default. An environment variable of the wrong form is the diagnostic
-`pi-dent-office: <variable> must be …` and falls back the same way; a configuration key wins over
+`pi-dent-office: <variable> must be <form>` and falls back the same way; a configuration key wins over
 its environment variable.
 
 > Note (non-normative): the default client ID is Microsoft's public "Microsoft Graph Command Line
@@ -353,4 +424,6 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 - Office documents (`.docx`, `.xlsx`, `.pptx`) are not converted to text by `read_file`.
 - Paging beyond 50 items is not offered.
 - Logout does not revoke the refresh token at Microsoft.
-- Microsoft's error codes and messages are passed through as they come.
+- Two pi processes writing the token store at once can lose one write; there is no file lock.
+- A command run without a UI has no channel to report its outcome.
+- The total size of a list result is bounded only by `count` and the per-body cut.
