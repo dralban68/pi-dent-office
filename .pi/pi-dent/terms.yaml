@@ -9,6 +9,18 @@ terms:
     history:
       - date: 2026-12-02
         op: add
+  - id: account-kind
+    label: account kind
+    meaning: "Which sort of Microsoft account a call or sign-in is for: work (a work or school account) or personal (a personal Microsoft account)."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    distinguish:
+      - account
+    history:
+      - date: 2026-12-02
+        op: add
   - id: action
     label: action
     meaning: "One operation of a service that the Office tool performs, such as list_messages or upload_file."
