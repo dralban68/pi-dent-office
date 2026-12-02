@@ -115,10 +115,11 @@ A write is `send_message`, `reply_message`, `create_event`, `update_event`, `del
   with a message of the line `<service>.<action> (<kind> account)` followed by one line
   `<parameter>: <value>` per used, given parameter in the order of the
   [registration](#registration) table. A value is shown as one line: arrays joined by `, `,
-  invisible characters (as in [tool result](#result)) removed, each line feed shown as `⏎`, then cut
+  invisible characters (as in [tool result](#result), so a carriage return too) removed, each line
+  feed shown as `⏎`, then cut
   at 200 UTF-16 code units with `…` (one unit less when the cut would split a surrogate pair). The
   dialog MUST be closed when the call's signal is aborted, and an aborted signal during or after
-  the dialog is `Office: cancelled`. A refusal is the tool error
+  the dialog is `Office: cancelled`, also when the dialog answered no. A refusal is the tool error
   `Office: <service>.<action> was not confirmed by the user`.
 - Without a UI, the tool error is `Office: <service>.<action> needs confirmation, but there is no UI`.
 
@@ -304,7 +305,8 @@ MUST be stopped as soon as the code request returns, with no outcome reported.
 A call whose signal is already aborted MUST NOT start a refresh or a device sign-in; it ends with
 `Office: cancelled`. A refresh or code request still running when its caller stops waiting MUST NOT
 leave a rejected promise unhandled. `/office logout` MUST also stop a running refresh of the kind;
-the refreshed tokens are then not stored.
+the refreshed tokens are then not stored, and its waiters get
+`Office: sign-in failed: stopped by /office logout`.
 
 ### 5.3 Sign-in errors {#sign-in-errors}
 
@@ -449,4 +451,5 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 - Logout does not revoke the refresh token at Microsoft.
 - Two pi processes writing the token store at once can lose one write; there is no file lock.
 - A command run without a UI has no channel to report its outcome.
+- An `error` string that is empty once invisible characters are removed gives an empty `<error>`.
 - The total size of a list result is bounded only by `count` and the per-body cut.
