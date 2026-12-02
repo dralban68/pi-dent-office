@@ -24,6 +24,7 @@ import {
 
 const EXPIRY_MARGIN_MS = 60_000;
 const DEFAULT_INTERVAL_S = 5;
+const DEFAULT_EXPIRES_S = 900;
 const SLOW_DOWN_S = 5;
 const DESCRIPTION_CHARS = 300;
 
@@ -45,10 +46,17 @@ export interface Prompter {
   readonly update?: (text: string) => void;
 }
 
+/** A running device sign-in; registered before its code request returns so that calls join it. */
 interface DeviceSignIn {
-  readonly prompt: string;
-  readonly done: Promise<Account>;
+  readonly started: Promise<Started>;
   readonly controller: AbortController;
+}
+
+interface Started {
+  readonly userCode: string;
+  readonly uri: string;
+  readonly deadline: number;
+  readonly done: Promise<Account>;
 }
 
 interface TokenAnswer {
@@ -62,6 +70,11 @@ function authority(tenant: string): string {
 
 function str(value: unknown): string | undefined {
   return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** A finite number above 0, else `fallback`. */
+function positive(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;
 }
 
 /** `preferred_username` from an ID token's payload, without verifying it (it came over TLS from the issuer). */
@@ -78,17 +91,26 @@ export function usernameOf(idToken: unknown): string | undefined {
   }
 }
 
-function describeError(body: Record<string, unknown>): string {
-  const error = str(body.error) ?? "unknown_error";
-  const first = str(body.error_description)?.split(/\r?\n/)[0];
-  if (first === undefined) return error;
-  const line = cleanLine(first);
+/** specs/office.md#sign-in-errors: the text of an answer with an `error` string, else of its status. */
+function describeFailure(answer: TokenAnswer): string {
+  const error = str(answer.body.error);
+  if (error === undefined) return `HTTP ${answer.status}`;
+  const first = str(answer.body.error_description)?.split(/\r?\n/)[0];
+  const line = first === undefined ? "" : cleanLine(first);
+  if (line === "") return error;
   return `${error}: ${line.length > DESCRIPTION_CHARS ? `${line.slice(0, DESCRIPTION_CHARS)}…` : line}`;
 }
+
+const failed = (reason: string): OfficeError =>
+  new OfficeError(`Office: sign-in failed: ${reason}`);
+const STOPPED = "stopped by /office logout";
 
 export class Auth {
   readonly #options: AuthOptions;
   readonly #pending = new Map<string, DeviceSignIn>();
+  readonly #refreshing = new Map<string, Promise<Account | undefined>>();
+  /** Failures of sign-ins that had no caller, for the next call (specs/office.md#device-sign-in). */
+  readonly #unreported = new Map<string, string>();
   #unreadableReported = false;
 
   constructor(options: AuthOptions) {
@@ -137,6 +159,7 @@ export class Auth {
     return personal && !work ? "personal" : "work";
   }
 
+  /** Posts a form; a non-JSON body is a failure unless the status already is one. */
   async #post(
     url: string,
     form: Record<string, string>,
@@ -155,14 +178,19 @@ export class Auth {
       },
       signal,
     );
-    const body = jsonOf(response);
-    return { status: response.status, body: isRecord(body) ? body : {} };
+    try {
+      const body = jsonOf(response);
+      return { status: response.status, body: isRecord(body) ? body : {} };
+    } catch (error) {
+      if (!isOk(response.status)) return { status: response.status, body: {} };
+      throw error;
+    }
   }
 
   #accountOf(profile: Profile, body: Record<string, unknown>, previous?: Account): Account {
     const { clientId, tenant } = profile;
     const accessToken = str(body.access_token);
-    if (accessToken === undefined) throw new OfficeError("Office: sign-in failed: no access token");
+    if (accessToken === undefined) throw failed("no access token");
     const expiresIn =
       typeof body.expires_in === "number" ? body.expires_in : Number(body.expires_in);
     return {
@@ -176,23 +204,15 @@ export class Auth {
   }
 
   /** Step 2 of specs/office.md#tokens; `undefined` after `invalid_grant`. */
-  async #refresh(
-    profile: Profile,
-    account: Account,
-    signal: AbortSignal | undefined,
-  ): Promise<Account | undefined> {
+  async #refresh(profile: Profile, account: Account): Promise<Account | undefined> {
     const { clientId, tenant, scopes } = profile;
-    const answer = await this.#post(
-      `${authority(tenant)}/token`,
-      {
-        client_id: clientId,
-        grant_type: "refresh_token",
-        refresh_token: account.refreshToken,
-        scope: scopes.join(" "),
-      },
-      signal,
-    ).catch(rethrowSignIn);
-    if (isOk(answer.status)) {
+    const answer = await this.#post(`${authority(tenant)}/token`, {
+      client_id: clientId,
+      grant_type: "refresh_token",
+      refresh_token: account.refreshToken,
+      scope: scopes.join(" "),
+    }).catch(rethrowSignIn);
+    if (isOk(answer.status) && str(answer.body.error) === undefined) {
       const refreshed = this.#accountOf(profile, answer.body, account);
       this.#save(refreshed);
       return refreshed;
@@ -201,7 +221,7 @@ export class Auth {
       this.#remove(clientId, tenant);
       return undefined;
     }
-    throw new OfficeError(`Office: sign-in failed: ${describeError(answer.body)}`);
+    throw failed(describeFailure(answer));
   }
 
   /** A valid access token of `kind` (specs/office.md#tokens), signing in through `prompter` when needed. */
@@ -211,17 +231,64 @@ export class Auth {
     prompter: Prompter,
   ): Promise<string> {
     const profile = this.profile(kind);
-    const signedIn = await this.#storedOrRefreshed(profile, signal, prompter.notify);
+    const notify = prompter.hasUI ? prompter.notify : undefined;
+    const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
     if (signedIn !== undefined) return signedIn.accessToken;
-    const signIn = await this.#deviceSignIn(
-      profile,
-      signal,
-      prompter.hasUI ? prompter.notify : undefined,
-    );
-    if (!prompter.hasUI) throw new OfficeError(`${signIn.prompt} Then call Office again.`);
-    prompter.notify(signIn.prompt, "info");
-    prompter.update?.(signIn.prompt);
-    return (await waitFor(signIn.done, signal)).accessToken;
+    if (prompter.hasUI) {
+      return (await this.#signInWithUI(profile, signal, prompter.notify, prompter.update))
+        .accessToken;
+    }
+    const key = keyOf(profile);
+    const { entry } = this.#joinOrStart(profile, false);
+    const started = await waitFor(entry.started, signal);
+    const earlier = this.#unreported.get(key);
+    this.#unreported.delete(key);
+    const prompt = `${this.#prompt(profile, started)} Then call Office again.`;
+    throw new OfficeError(earlier === undefined ? prompt : `${earlier}\n${prompt}`);
+  }
+
+  /** Shows the prompt, then waits for the sign-in; a starter that stops waiting still learns the outcome. */
+  async #signInWithUI(
+    profile: Profile,
+    signal: AbortSignal | undefined,
+    notify: Notify,
+    update?: (text: string) => void,
+  ): Promise<Account> {
+    const key = keyOf(profile);
+    const { entry, starter } = this.#joinOrStart(profile, true);
+    let started: Started;
+    try {
+      started = await waitFor(entry.started, signal);
+    } catch (error) {
+      if (starter && error instanceof Cancelled) this.#reportLater(entry, profile, notify);
+      throw error;
+    }
+    const earlier = this.#unreported.get(key);
+    this.#unreported.delete(key);
+    if (earlier !== undefined) notify(earlier, "error");
+    const prompt = this.#prompt(profile, started);
+    notify(prompt, "info");
+    update?.(prompt);
+    try {
+      return await waitFor(started.done, signal);
+    } catch (error) {
+      if (!(error instanceof Cancelled)) this.#unreported.delete(key);
+      else if (starter) this.#reportLater(entry, profile, notify);
+      throw error;
+    }
+  }
+
+  /** The outcome for a starter that stopped waiting (specs/office.md#device-sign-in). */
+  #reportLater(entry: DeviceSignIn, profile: Profile, notify: Notify): void {
+    entry.started
+      .then((started) => started.done)
+      .then(
+        (account) =>
+          notify(`Office: ${profile.kind} account signed in as ${account.username}`, "info"),
+        (error: unknown) => {
+          if (!entry.controller.signal.aborted) notify(messageOf(error), "error");
+        },
+      );
   }
 
   async #storedOrRefreshed(
@@ -233,7 +300,13 @@ export class Auth {
     if (stored === undefined) return undefined;
     if (stored.expiresAt - EXPIRY_MARGIN_MS > this.#options.now()) return stored;
     if (stored.refreshToken === "") return undefined;
-    return this.#refresh(profile, stored, signal);
+    const key = keyOf(profile);
+    let running = this.#refreshing.get(key);
+    if (running === undefined) {
+      running = this.#refresh(profile, stored).finally(() => this.#refreshing.delete(key));
+      this.#refreshing.set(key, running);
+    }
+    return waitFor(running, signal);
   }
 
   /** `/office login`: signs in to `kind`, showing the prompt through `notify`; the caller reports the outcome. */
@@ -245,96 +318,98 @@ export class Auth {
     const profile = this.profile(kind);
     const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
     if (signedIn !== undefined) return signedIn;
-    const signIn = await this.#deviceSignIn(profile, signal);
-    notify(signIn.prompt, "info");
-    return waitFor(signIn.done, signal);
+    return this.#signInWithUI(profile, signal, notify);
   }
 
   /** `/office logout`: stops a running device sign-in of `kind` and removes its account. */
   logout(kind: AccountKind): void {
-    const { clientId, tenant } = this.profile(kind);
-    const key = `${clientId}|${tenant}`;
+    const profile = this.profile(kind);
+    const key = keyOf(profile);
     this.#pending.get(key)?.controller.abort();
     this.#pending.delete(key);
-    this.#remove(clientId, tenant);
+    this.#unreported.delete(key);
+    this.#remove(profile.clientId, profile.tenant);
   }
 
-  /**
-   * The running device sign-in of the profile's client ID and tenant, started when none runs.
-   * `notify`, when given, also learns the outcome: the starter may have stopped waiting.
-   */
-  async #deviceSignIn(
+  /** The prompt, with the minutes left of the code rounded up. */
+  #prompt(profile: Profile, started: Started): string {
+    const minutes = Math.ceil((started.deadline - this.#options.now()) / 60_000);
+    return `Office: sign in to Microsoft 365 (${profile.kind} account): open ${started.uri} and enter the code ${started.userCode} (expires in ${minutes} min).`;
+  }
+
+  /** The running device sign-in of the profile's client ID and tenant, registered at once when none runs. */
+  #joinOrStart(
     profile: Profile,
-    signal: AbortSignal | undefined,
-    notify?: Notify,
-  ): Promise<DeviceSignIn> {
-    const { clientId, tenant, scopes } = profile;
-    const key = `${clientId}|${tenant}`;
+    hasUI: boolean,
+  ): { readonly entry: DeviceSignIn; readonly starter: boolean } {
+    const key = keyOf(profile);
     const running = this.#pending.get(key);
-    if (running !== undefined) return running;
+    if (running !== undefined) return { entry: running, starter: false };
+    const controller = new AbortController();
+    const started = this.#start(profile, key, controller, hasUI);
+    const entry: DeviceSignIn = { started, controller };
+    this.#pending.set(key, entry);
+    // A failed code request ends the entry; the waiters receive the error through `started`.
+    started.then(undefined, () => this.#forget(key, controller));
+    return { entry, starter: true };
+  }
+
+  #forget(key: string, controller: AbortController): void {
+    if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
+  }
+
+  async #start(
+    profile: Profile,
+    key: string,
+    controller: AbortController,
+    hasUI: boolean,
+  ): Promise<Started> {
+    const { clientId, tenant, scopes } = profile;
     const answer = await this.#post(
       `${authority(tenant)}/devicecode`,
       { client_id: clientId, scope: scopes.join(" ") },
-      signal,
-    ).catch(rethrowSignIn);
+      controller.signal,
+    ).catch((error: unknown) => {
+      if (controller.signal.aborted) throw failed(STOPPED);
+      return rethrowSignIn(error);
+    });
     const deviceCode = str(answer.body.device_code);
     const userCode = str(answer.body.user_code);
     const uri = str(answer.body.verification_uri);
-    if (
-      !isOk(answer.status) ||
-      deviceCode === undefined ||
-      userCode === undefined ||
-      uri === undefined
-    ) {
-      const reason = isOk(answer.status)
-        ? "the code response is incomplete"
-        : `HTTP ${answer.status}${answer.body.error === undefined ? "" : `: ${describeError(answer.body)}`}`;
-      throw new OfficeError(`Office: sign-in failed: ${reason}`);
+    if (!isOk(answer.status) || str(answer.body.error) !== undefined) {
+      throw failed(describeFailure(answer));
     }
-    const expiresIn = Number(answer.body.expires_in ?? 900);
-    const interval = Number(answer.body.interval ?? DEFAULT_INTERVAL_S);
-    const minutes = Math.ceil(expiresIn / 60);
-    const controller = new AbortController();
-    const done = this.#poll(profile, deviceCode, expiresIn, interval, controller.signal).finally(
-      () => {
-        if (this.#pending.get(key)?.controller === controller) this.#pending.delete(key);
-      },
+    if (deviceCode === undefined || userCode === undefined || uri === undefined) {
+      throw failed("the code response is incomplete");
+    }
+    const expiresIn = positive(answer.body.expires_in, DEFAULT_EXPIRES_S);
+    const interval = positive(answer.body.interval, DEFAULT_INTERVAL_S);
+    const deadline = this.#options.now() + expiresIn * 1000;
+    const done = this.#poll(profile, deviceCode, deadline, interval, controller.signal).finally(
+      () => this.#forget(key, controller),
     );
-    // Waiters receive the outcome themselves; `notify` covers a starter that stopped waiting.
-    done.then(
-      (account) => notify?.(`Office: signed in as ${account.username}`, "info"),
-      (error: unknown) => {
-        if (!controller.signal.aborted) notify?.(messageOf(error), "error");
-      },
-    );
-    const signIn: DeviceSignIn = {
-      prompt: `Office: sign in to Microsoft 365 (${profile.kind} account): open ${uri} and enter the code ${userCode} (expires in ${minutes} min).`,
-      done,
-      controller,
-    };
-    this.#pending.set(key, signIn);
-    return signIn;
+    // Waiters get the error themselves; a starter without a UI has returned, so the next call gets it.
+    done.then(undefined, (error: unknown) => {
+      if (!hasUI && !controller.signal.aborted) this.#unreported.set(key, messageOf(error));
+    });
+    return { userCode, uri, deadline, done };
   }
 
   async #poll(
     profile: Profile,
     deviceCode: string,
-    expiresIn: number,
+    deadline: number,
     interval: number,
     signal: AbortSignal,
   ): Promise<Account> {
     const { clientId, tenant } = profile;
-    const deadline = this.#options.now() + expiresIn * 1000;
-    let wait = Number.isFinite(interval) && interval > 0 ? interval : DEFAULT_INTERVAL_S;
+    let wait = interval;
     for (;;) {
       await this.#options.sleep(wait * 1000, signal).catch((error: unknown) => {
-        if (signal.aborted)
-          throw new OfficeError("Office: sign-in failed: stopped by /office logout");
+        if (signal.aborted) throw failed(STOPPED);
         throw error;
       });
-      if (this.#options.now() >= deadline) {
-        throw new OfficeError("Office: sign-in failed: the code expired");
-      }
+      if (this.#options.now() >= deadline) throw failed("the code expired");
       const answer = await this.#post(
         `${authority(tenant)}/token`,
         {
@@ -343,21 +418,32 @@ export class Auth {
           device_code: deviceCode,
         },
         signal,
-      ).catch(rethrowSignIn);
-      if (isOk(answer.status)) {
+      ).catch((error: unknown) => {
+        if (signal.aborted) throw failed(STOPPED);
+        // A timeout, network error or non-JSON body does not end the sign-in (specs/office.md#device-sign-in).
+        if (error instanceof RequestFailure) return null;
+        throw error;
+      });
+      if (answer === null) continue;
+      const error = str(answer.body.error);
+      if (isOk(answer.status) && error === undefined) {
         const account = this.#accountOf(profile, answer.body);
         this.#save(account);
         return account;
       }
-      const error = str(answer.body.error);
       if (error === "authorization_pending") continue;
       if (error === "slow_down") {
         wait += SLOW_DOWN_S;
         continue;
       }
-      throw new OfficeError(`Office: sign-in failed: ${error ?? `HTTP ${answer.status}`}`);
+      if (error === undefined && answer.status >= 500) continue;
+      throw failed(describeFailure(answer));
     }
   }
+}
+
+function keyOf(profile: Profile): string {
+  return `${profile.clientId}|${profile.tenant}`;
 }
 
 function messageOf(error: unknown): string {

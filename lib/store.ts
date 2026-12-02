@@ -1,9 +1,9 @@
 /** The token store (specs/office.md#token-store). */
 
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { isRecord } from "./http.ts";
+import { OfficeError, isRecord } from "./http.ts";
 
 export interface Account {
   readonly clientId: string;
@@ -58,15 +58,26 @@ export function readStore(path: string): StoreRead {
   }
 }
 
+/** Writes through a temporary file; a file-system failure is the sign-in error of specs/office.md#sign-in-errors. */
 export function writeStore(path: string, accounts: readonly Account[]): void {
   const dir = join(path, "..");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
   const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, {
-    mode: 0o600,
-  });
-  renameSync(temporary, path);
+  try {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
+    writeFileSync(temporary, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, {
+      mode: 0o600,
+    });
+    renameSync(temporary, path);
+  } catch (error) {
+    try {
+      rmSync(temporary, { force: true });
+    } catch {
+      // The write failure below is the error to report; the leftover cannot be removed either.
+    }
+    const code = isRecord(error) && typeof error.code === "string" ? error.code : "UNKNOWN";
+    throw new OfficeError(`Office: sign-in failed: cannot write the token store: ${code}`);
+  }
 }
 
 const sameKey =
