@@ -1,6 +1,6 @@
 {
   "name": "pi-dent-office",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A pi extension whose Office tool reads and writes Microsoft 365 (Outlook mail, calendar, Teams and SharePoint) through Microsoft Graph, signed in with the device code flow",
   "keywords": [
     "microsoft-365",
