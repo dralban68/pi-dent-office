@@ -229,7 +229,8 @@ be aborted after 30 s, and a response body read past 4194304 bytes MUST be aband
 outside 200–299 is the tool error `Office: <service>.<action> failed: HTTP <status>`, followed by
 `: <code>: <message>` when the body's `error.code` and `error.message` are strings, with the
 message cut to 300 UTF-16 code units and `…` appended when cut. On 401 or 403 the error MUST also
-end with ` (check the account's permissions and office.scopes)`; on 429 or 503 with a
+end with ` (check the account's permissions and the scopes of office.<kind>)`, where `<kind>` is
+the call's account kind; on 429 or 503 with a
 `Retry-After` header of whole seconds, with ` (retry after <n> s)`. A timeout is
 `Office: <service>.<action> failed: timed out after 30 s`, a cut body
 `Office: <service>.<action> failed: response exceeds 4194304 bytes`, any other network failure
@@ -397,34 +398,56 @@ The extension reads the root key `office` of pi-dent's `pi-dent.conf`, global an
 as pi-dent-agent `specs/config-file.md` specifies, once per extension instance at its
 first `session_start` or first call.
 
-| Key                     | Type                 | Default                                                                 |
-| ----------------------- | -------------------- | ----------------------------------------------------------------------- |
-| `office.clientId`       | UUID string          | `PI_DENT_OFFICE_CLIENT_ID`, else `14d82eec-204b-4c2f-b7e8-296a70dab67e` |
-| `office.tenant`         | string               | `PI_DENT_OFFICE_TENANT`, else `organizations`                           |
-| `office.scopes`         | array of strings     | the default work scopes below                                           |
-| `office.personalScopes` | array of strings     | the default personal scopes below                                       |
-| `office.defaultAccount` | `work` or `personal` | `PI_DENT_OFFICE_ACCOUNT`, else none                                     |
-| `office.confirmWrites`  | boolean              | `false`                                                                 |
+| Key                        | Type                 | Default                                                                          |
+| -------------------------- | -------------------- | -------------------------------------------------------------------------------- |
+| `office.work`              | object               | the defaults of its keys                                                         |
+| `office.work.clientId`     | UUID string          | `PI_DENT_OFFICE_WORK_CLIENT_ID`, else `14d82eec-204b-4c2f-b7e8-296a70dab67e`     |
+| `office.work.tenant`       | string               | `PI_DENT_OFFICE_WORK_TENANT`, else `organizations`                               |
+| `office.work.scopes`       | array of strings     | the default work scopes below                                                    |
+| `office.personal`          | object               | the defaults of its keys                                                         |
+| `office.personal.clientId` | UUID string          | `PI_DENT_OFFICE_PERSONAL_CLIENT_ID`, else `14d82eec-204b-4c2f-b7e8-296a70dab67e` |
+| `office.personal.scopes`   | array of strings     | the default personal scopes below                                                |
+| `office.defaultAccount`    | `work` or `personal` | `PI_DENT_OFFICE_ACCOUNT`, else none                                              |
+| `office.confirmWrites`     | boolean              | `false`                                                                          |
 
-Both kinds use `office.clientId`. The `work` kind uses `office.tenant` and `office.scopes`; the
-`personal` kind uses the tenant `consumers` and `office.personalScopes`. Default work scopes:
+`office.work` and `office.personal` each describe the app registration one account kind signs in
+with: its client ID, and its scopes; the `work` kind also its tenant, while the `personal` kind
+always uses the tenant `consumers`. The two kinds can name different app registrations; a kind
+without settings uses Microsoft's public client. Default work scopes:
 `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `Chat.ReadWrite`,
 `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `Files.ReadWrite.All`,
 `Sites.ReadWrite.All`. Default personal scopes: `User.Read`, `Mail.ReadWrite`, `Mail.Send`,
 `Calendars.ReadWrite`, `Files.ReadWrite.All`. The scopes sent are a kind's scopes plus
 `offline_access`, `openid` and `profile`, each once. A tenant is `common`, `organizations`,
-`consumers`, a UUID, or a domain name. A value of the wrong type or form, and an unknown key, is a
-diagnostic `pi-dent-office: <source>: office.<key> must be <form>` (`<form>`: `a UUID` for a client ID,
-`common, organizations, consumers, a UUID or a domain` for a tenant, `a non-empty array of scope
-names` for a scope list, `work or personal` for an account kind, `a boolean` for
-`office.confirmWrites`), or for unknown keys
-`pi-dent-office: <source>: office has unknown keys <keys>` (`, `-joined, sorted), or, when
-`office` is not an object, `pi-dent-office: <source>: office must be an object`, where `<source>`
-is the file that set it, shown
-through `notify` at level `warning` at `session_start` with a UI, and the setting falls back to its
-default. An environment variable of the wrong form is the diagnostic
-`pi-dent-office: <variable> must be <form>` and falls back the same way; a configuration key wins over
-its environment variable.
+`consumers`, a UUID, or a domain name. String values may use the placeholders of pi-dent-agent
+`specs/config-file.md`, such as `${env.MY_CLIENT_ID}`.
+
+Diagnostics, each shown through `notify` at level `warning` at `session_start` with a UI, where
+`<source>` is the file that set the key; the setting then falls back to its default:
+
+- A value of the wrong type or form: `pi-dent-office: <source>: office.<path> must be <form>`, where
+  `<path>` is the key below `office` (such as `work.clientId`) and `<form>` is `a UUID` for a
+  client ID, `common, organizations, consumers, a UUID or a domain` for a tenant,
+  `a non-empty array of scope names` for a scope list, `work or personal` for an account kind,
+  `a boolean` for `office.confirmWrites`, and `an object` for `office.work` and `office.personal`.
+- `office` not an object: `pi-dent-office: <source>: office must be an object`.
+- Unknown keys of `office`, `office.work` or `office.personal`:
+  `pi-dent-office: <source>: office<.path> has unknown keys <keys>` (`, `-joined, sorted), except
+  the keys of the next item.
+- A key of the earlier flat layout, which is no longer read:
+  `pi-dent-office: <source>: office.<key> is no longer read; use <replacement>`, with the
+  replacement `office.work.clientId and office.personal.clientId` for `clientId`,
+  `office.work.tenant` for `tenant`, `office.work.scopes` for `scopes` and
+  `office.personal.scopes` for `personalScopes`.
+- An environment variable of the wrong form: `pi-dent-office: <variable> must be <form>`, falling
+  back the same way; a configuration key wins over its environment variable.
+- `PI_DENT_OFFICE_CLIENT_ID` or `PI_DENT_OFFICE_TENANT` set and non-empty:
+  `pi-dent-office: <variable> is no longer read; use <replacement>`, with
+  `PI_DENT_OFFICE_WORK_CLIENT_ID and PI_DENT_OFFICE_PERSONAL_CLIENT_ID` and
+  `PI_DENT_OFFICE_WORK_TENANT` respectively.
+
+Diagnostics of environment variables come first, in the order of the table, then those of the
+layers, global first, each layer's in the order of the table.
 
 > Note (non-normative): the default client ID is Microsoft's public "Microsoft Graph Command Line
 > Tools" app, so sign-in needs no app registration; `ChannelMessage.Read.All`, needed by
