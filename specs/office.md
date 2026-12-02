@@ -423,7 +423,7 @@ without settings uses Microsoft's public client. Default work scopes:
 `specs/config-file.md`, such as `${env.MY_CLIENT_ID}`.
 
 Diagnostics, each shown through `notify` at level `warning` at `session_start` with a UI, where
-`<source>` is the file that set the key; the setting then falls back to its default:
+`<source>` is the file that set the key:
 
 - A value of the wrong type or form: `pi-dent-office: <source>: office.<path> must be <form>`, where
   `<path>` is the key below `office` (such as `work.clientId`) and `<form>` is `a UUID` for a
@@ -446,8 +446,12 @@ Diagnostics, each shown through `notify` at level `warning` at `session_start` w
   `PI_DENT_OFFICE_WORK_CLIENT_ID and PI_DENT_OFFICE_PERSONAL_CLIENT_ID` and
   `PI_DENT_OFFICE_WORK_TENANT` respectively.
 
-Diagnostics of environment variables come first, in the order of the table, then those of the
-layers, global first, each layer's in the order of the table.
+Diagnostics of environment variables come first (wrong forms in the order of the table, then the
+no-longer-read ones), then those of the layers, global first. Within a layer: wrong values in the
+order of the table, then unknown keys of `office`, then no-longer-read keys, then unknown keys of
+`office.work` and of `office.personal`. A key set in both layers is attributed to the project
+layer only. An invalid configuration value falls back to its environment variable when that is
+valid, else to the default.
 
 > Note (non-normative): the default client ID is Microsoft's public "Microsoft Graph Command Line
 > Tools" app, so sign-in needs no app registration; `ChannelMessage.Read.All`, needed by
