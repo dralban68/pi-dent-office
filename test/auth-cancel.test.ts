@@ -253,7 +253,7 @@ test("a command without a UI does not use up the unreadable-store notice", async
   await o.command("status");
   const notices: string[] = [];
   await o.command("status", (message) => notices.push(message));
-  assert.match(notices[0] ?? "", /^Office: work account not signed in/);
+  assert.match(notices[0] ?? "", /^Office: ignored the unreadable token store/);
   assert.equal(
     o.auth.account("work", (message) => notices.push(message)),
     undefined,
