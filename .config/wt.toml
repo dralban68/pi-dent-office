@@ -1,0 +1,4 @@
+pre-start = "pnpm install --frozen-lockfile && pnpm run --if-present build"
+
+[post-merge]
+codegraph = 'command -v codegraph >/dev/null 2>&1 || exit 0; for i in 1 2 3 4 5; do codegraph sync && break; sleep 2; done'

@@ -1,0 +1,65 @@
+terms:
+  - id: account
+    label: account
+    meaning: "The stored sign-in of one user for one client ID and tenant: its username and tokens."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    history:
+      - date: 2026-12-02
+        op: add
+  - id: action
+    label: action
+    meaning: "One operation of a service that the Office tool performs, such as list_messages or upload_file."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    history:
+      - date: 2026-12-02
+        op: add
+  - id: device-sign-in
+    label: device sign-in
+    meaning: "A run of the OAuth 2.0 device authorization grant: a code the user enters at Microsoft's sign-in page while the extension polls for tokens."
+    owner: specs/office.md
+    group: office
+    key: local
+    status: active
+    reject:
+      - device uuid login
+    history:
+      - date: 2026-12-02
+        op: add
+  - id: office-tool
+    label: Office
+    meaning: "The tool of pi-dent-office that runs one action of one service against the signed-in user's Microsoft 365 data through Microsoft Graph."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    history:
+      - date: 2026-12-02
+        op: add
+  - id: service
+    label: service
+    meaning: "One of the Microsoft 365 areas the Office tool covers, named outlook, calendar, teams or sharepoint."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    history:
+      - date: 2026-12-02
+        op: add
+  - id: token-store
+    label: token store
+    meaning: "The file under the user's home directory that holds the accounts of pi-dent-office."
+    owner: specs/office.md
+    group: office
+    key: confusable
+    status: active
+    history:
+      - date: 2026-12-02
+        op: add
+      - date: 2026-12-02
+        op: update

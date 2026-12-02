@@ -1,0 +1,94 @@
+/** The token store (specs/office.md#token-store). */
+
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { isRecord } from "./http.ts";
+
+export interface Account {
+  readonly clientId: string;
+  readonly tenant: string;
+  readonly username: string;
+  readonly accessToken: string;
+  readonly refreshToken: string;
+  /** Milliseconds since the Unix epoch. */
+  readonly expiresAt: number;
+}
+
+export function storePath(homeDir: string): string {
+  return join(homeDir, ".pi", "pi-dent", "office", "tokens.json");
+}
+
+function isAccount(value: unknown): value is Account {
+  return (
+    isRecord(value) &&
+    typeof value.clientId === "string" &&
+    typeof value.tenant === "string" &&
+    typeof value.username === "string" &&
+    typeof value.accessToken === "string" &&
+    typeof value.refreshToken === "string" &&
+    typeof value.expiresAt === "number"
+  );
+}
+
+export interface StoreRead {
+  readonly accounts: readonly Account[];
+  /** The file exists but cannot be used. */
+  readonly unreadable: boolean;
+}
+
+export function readStore(path: string): StoreRead {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if (isRecord(error) && error.code === "ENOENT") return { accounts: [], unreadable: false };
+    return { accounts: [], unreadable: true };
+  }
+  try {
+    const data: unknown = JSON.parse(text);
+    if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.accounts)) {
+      return { accounts: [], unreadable: true };
+    }
+    return { accounts: data.accounts.filter((item) => isAccount(item)), unreadable: false };
+  } catch {
+    // specs/office.md#token-store: an unparsable file holds no account; the caller reports it.
+    return { accounts: [], unreadable: true };
+  }
+}
+
+export function writeStore(path: string, accounts: readonly Account[]): void {
+  const dir = join(path, "..");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chmodSync(dir, 0o700);
+  const temporary = `${path}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ version: 1, accounts }, null, 2)}\n`, {
+    mode: 0o600,
+  });
+  renameSync(temporary, path);
+}
+
+const sameKey =
+  (clientId: string, tenant: string) =>
+  (account: Account): boolean =>
+    account.clientId === clientId && account.tenant === tenant;
+
+export function findAccount(
+  accounts: readonly Account[],
+  clientId: string,
+  tenant: string,
+): Account | undefined {
+  return accounts.find(sameKey(clientId, tenant));
+}
+
+export function withAccount(accounts: readonly Account[], account: Account): Account[] {
+  return [...accounts.filter((item) => !sameKey(account.clientId, account.tenant)(item)), account];
+}
+
+export function withoutAccount(
+  accounts: readonly Account[],
+  clientId: string,
+  tenant: string,
+): Account[] {
+  return accounts.filter((item) => !sameKey(clientId, tenant)(item));
+}
