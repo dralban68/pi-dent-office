@@ -19,6 +19,7 @@ const ROOT_KEYS: readonly string[] = [
   "scopes",
   "personalScopes",
   "defaultAccount",
+  "confirmWrites",
 ];
 
 export type Environment = Readonly<Record<string, string | undefined>>;
@@ -70,7 +71,9 @@ export interface OfficeConfig {
   readonly work: Profile;
   readonly personal: Profile;
   readonly defaultAccount?: AccountKind;
-  /** Each is reported as `pi-dent-office: <message>`. */
+  /** Whether writes ask the user first (`office.confirmWrites`). */
+  readonly confirmWrites: boolean;
+  /** Complete diagnostic texts, each starting `pi-dent-office: `. */
   readonly diagnostics: readonly string[];
 }
 
@@ -238,7 +241,7 @@ function scopeList(value: unknown): string[] | undefined {
   return items.length > 0 && valid.length === items.length ? withAlways(valid) : undefined;
 }
 
-const TENANT_FORMS = "common, organizations, consumers, a UUID or a domain";
+const TENANT_FORMS = "string";
 
 /** The configuration from the parsed layers and the environment (specs/office.md#configuration). */
 export function resolveConfig(
@@ -257,16 +260,18 @@ export function resolveConfig(
   let scopes = withAlways(DEFAULT_SCOPES);
   let personalScopes = withAlways(DEFAULT_PERSONAL_SCOPES);
   let defaultAccount: AccountKind | undefined;
+  let confirmWrites = false;
   const fromEnv = (
     name: string,
     valid: (value: string) => boolean,
     message: string,
   ): string | undefined => {
     const value = nonEmpty(env[name]);
-    if (value !== undefined && !valid(value)) diagnostics.push(`${name} must be ${message}`);
+    if (value !== undefined && !valid(value))
+      diagnostics.push(`pi-dent-office: ${name} must be ${message}`);
     return value !== undefined && valid(value) ? value : undefined;
   };
-  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "a UUID") ?? clientId;
+  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "UUID string") ?? clientId;
   tenant = fromEnv("PI_DENT_OFFICE_TENANT", isTenant, TENANT_FORMS) ?? tenant;
   const envAccount = fromEnv("PI_DENT_OFFICE_ACCOUNT", isAccountKind, "work or personal");
   if (isAccountKind(envAccount)) defaultAccount = envAccount;
@@ -277,15 +282,15 @@ export function resolveConfig(
   }
   const settings = isRecord(merged) ? merged : {};
   if (merged !== undefined && !isRecord(merged)) {
-    diagnostics.push(`${ownerOf()}: office must be an object`);
+    diagnostics.push(`pi-dent-office: ${ownerOf()}: office must be an object`);
   }
   const report = (key: string, message: string): void => {
-    diagnostics.push(`${ownerOf(key)}: office.${key} must be ${message}`);
+    diagnostics.push(`pi-dent-office: ${ownerOf(key)}: office.${key} must be ${message}`);
   };
   if (Object.hasOwn(settings, "clientId")) {
     const value = nonEmpty(settings.clientId);
     if (value !== undefined && isUuid(value)) clientId = value;
-    else report("clientId", "a UUID");
+    else report("clientId", "UUID string");
   }
   if (Object.hasOwn(settings, "tenant")) {
     const value = nonEmpty(settings.tenant);
@@ -307,16 +312,23 @@ export function resolveConfig(
     if (isAccountKind(value)) defaultAccount = value;
     else report("defaultAccount", "work or personal");
   }
+  if (Object.hasOwn(settings, "confirmWrites")) {
+    if (typeof settings.confirmWrites === "boolean") confirmWrites = settings.confirmWrites;
+    else report("confirmWrites", "boolean");
+  }
   for (const layer of ordered) {
     const owned = unknownKeys(settings, ROOT_KEYS).filter((key) => ownerOf(key) === layer.path);
     if (owned.length > 0) {
-      diagnostics.push(`${layer.path}: office has unknown keys ${owned.join(", ")}`);
+      diagnostics.push(
+        `pi-dent-office: ${layer.path}: office has unknown keys ${owned.join(", ")}`,
+      );
     }
   }
   return {
     work: { kind: "work", clientId, tenant, scopes },
     personal: { kind: "personal", clientId, tenant: PERSONAL_TENANT, scopes: personalScopes },
     ...(defaultAccount === undefined ? {} : { defaultAccount }),
+    confirmWrites,
     diagnostics,
   };
 }

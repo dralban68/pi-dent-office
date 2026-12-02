@@ -23,6 +23,8 @@ export interface OfficeOptions {
   readonly env?: Environment;
   /** The configuration; read from `pi-dent.conf` once when absent. */
   readonly config?: OfficeConfig;
+  /** Fixes the nonce of the untrusted markers; random when absent. */
+  readonly nonce?: () => string;
 }
 
 export const USAGE =
@@ -48,7 +50,13 @@ export function createOffice(options: OfficeOptions = {}) {
     homeDir,
     config: loadConfig,
   });
-  const tool = createOfficeTool({ fetch, now, auth });
+  const tool = createOfficeTool({
+    fetch,
+    now,
+    auth,
+    confirmWrites: () => loadConfig().confirmWrites,
+    ...(options.nonce === undefined ? {} : { nonce: options.nonce }),
+  });
 
   function statusLine(kind: AccountKind, notify: Notify): string {
     const account = auth.account(kind, notify);

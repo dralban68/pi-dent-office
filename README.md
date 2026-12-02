@@ -57,9 +57,13 @@ in `pi-dent.conf` (`~/.pi/pi-dent/`, or `.pi/pi-dent/` in a project) or in
     "scopes": ["User.Read", "Mail.ReadWrite", "Mail.Send", "ChannelMessage.Read.All"],
     "personalScopes": ["User.Read", "Mail.ReadWrite", "Calendars.ReadWrite"],
     "defaultAccount": "work",
+    "confirmWrites": true,
   },
 }
 ```
+
+With `confirmWrites` `true`, every write asks you to confirm in the UI before signing in, and fails
+without a UI; the default is `false`.
 
 Reading Teams channel messages needs `ChannelMessage.Read.All`, which an admin must consent to; it
 is not in the default scopes. Requires Node 26 or later.

@@ -57,6 +57,7 @@ export function json(body: unknown, status = 200, headers: Record<string, string
 export const NOW = Date.parse("2026-05-04T08:00:00.000Z");
 export const GRAPH = "https://graph.microsoft.com/v1.0";
 export const LOGIN = "https://login.microsoftonline.com/organizations/oauth2/v2.0";
+export const NONCE = "0123456789ab";
 export const CONFIG: OfficeConfig = resolveConfig({});
 
 export function tempHome(t: { after: (fn: () => void) => void }): string {
@@ -111,6 +112,7 @@ export function office(home: string, routes: Record<string, Reply>, config: Offi
     },
     homeDir: home,
     config,
+    nonce: () => NONCE,
   });
   return { ...instance, requests: fake.requests };
 }
@@ -121,6 +123,7 @@ export async function call(
   params: OfficeParams,
   hasUI = false,
   signal?: AbortSignal,
+  confirm?: (title: string, message: string) => Promise<boolean>,
 ) {
   const notices: Notice[] = [];
   const updates: string[] = [];
@@ -131,7 +134,10 @@ export async function call(
     (partial) => updates.push(textOf(partial)),
     {
       hasUI,
-      ui: { notify: (message: string, level: string) => notices.push({ message, level }) },
+      ui: {
+        notify: (message: string, level: string) => notices.push({ message, level }),
+        confirm: confirm ?? (async () => false),
+      },
     } as never,
   );
   return { result, text: textOf(result), notices, updates };

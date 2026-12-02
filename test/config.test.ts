@@ -51,11 +51,11 @@ test("invalid values and unknown keys are diagnostics and fall back", () => {
   assert.equal(config.work.clientId, DEFAULT_CLIENT_ID);
   assert.equal(config.work.tenant, "organizations");
   assert.deepEqual(config.diagnostics, [
-    "PI_DENT_OFFICE_TENANT must be common, organizations, consumers, a UUID or a domain",
-    "/p/pi-dent.conf: office.clientId must be a UUID",
-    "/p/pi-dent.conf: office.scopes must be a non-empty array of scope names",
-    "/p/pi-dent.conf: office.defaultAccount must be work or personal",
-    "/p/pi-dent.conf: office has unknown keys extra",
+    "pi-dent-office: PI_DENT_OFFICE_TENANT must be string",
+    "pi-dent-office: /p/pi-dent.conf: office.clientId must be UUID string",
+    "pi-dent-office: /p/pi-dent.conf: office.scopes must be a non-empty array of scope names",
+    "pi-dent-office: /p/pi-dent.conf: office.defaultAccount must be work or personal",
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys extra",
   ]);
 });
 
@@ -65,4 +65,14 @@ test("configured scopes replace each kind's defaults; sign-in scopes are added o
   });
   assert.deepEqual(config.work.scopes, ["Mail.Read", "offline_access", "openid", "profile"]);
   assert.deepEqual(config.personal.scopes, ["Mail.Read", "offline_access", "openid", "profile"]);
+});
+
+test("office.confirmWrites is a boolean, false by default", () => {
+  assert.equal(resolveConfig({}).confirmWrites, false);
+  assert.equal(resolveConfig({ project: layer({ confirmWrites: true }) }).confirmWrites, true);
+  const bad = resolveConfig({ project: layer({ confirmWrites: "yes" }) });
+  assert.equal(bad.confirmWrites, false);
+  assert.deepEqual(bad.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office.confirmWrites must be boolean",
+  ]);
 });

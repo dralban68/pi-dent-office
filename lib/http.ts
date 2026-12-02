@@ -36,6 +36,14 @@ export class RequestFailure extends Error {
   }
 }
 
+/** A response that passed its byte cap. */
+export class TooLarge extends RequestFailure {
+  constructor(maxBytes: number) {
+    super(`response exceeds ${maxBytes} bytes`);
+    this.name = "TooLarge";
+  }
+}
+
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -68,6 +76,7 @@ export async function send(
   fetch: FetchFunction,
   request: HttpRequest,
   signal: AbortSignal | undefined,
+  maxBytes: number = MAX_BODY_BYTES,
 ): Promise<HttpResponse> {
   if (signal?.aborted === true) throw new Cancelled();
   const deadline = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
@@ -82,7 +91,7 @@ export async function send(
     return {
       status: response.status,
       headers: response.headers,
-      bytes: await readCapped(response),
+      bytes: await readCapped(response, maxBytes),
     };
   } catch (error) {
     if (error instanceof RequestFailure || error instanceof Cancelled) throw error;
@@ -105,7 +114,7 @@ function describe(error: unknown): string {
   return cleanLine(detail === undefined ? error.message : `${error.message} (${detail})`);
 }
 
-async function readCapped(response: Response): Promise<Uint8Array> {
+async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array> {
   if (response.body === null) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -114,9 +123,9 @@ async function readCapped(response: Response): Promise<Uint8Array> {
     const { done, value } = await reader.read();
     if (done) break;
     total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
+    if (total > maxBytes) {
       await reader.cancel();
-      throw new RequestFailure(`response exceeds ${MAX_BODY_BYTES} bytes`);
+      throw new TooLarge(maxBytes);
     }
     chunks.push(value);
   }

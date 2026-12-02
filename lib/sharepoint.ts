@@ -10,7 +10,7 @@ import {
   type Graph,
   type Item,
 } from "./graph.ts";
-import { isRecord, jsonOf, OfficeError } from "./http.ts";
+import { isRecord, jsonOf, OfficeError, TooLarge } from "./http.ts";
 import type { Input } from "./params.ts";
 import { cleanFile } from "./text.ts";
 
@@ -72,13 +72,17 @@ async function readFile(input: Input, graph: Graph): Promise<ActionOutput> {
     kind: "item",
     items: [item],
     more: false,
-    body: `Not shown: ${reason}; open ${item.url ?? ""}`,
+    note: `Not shown: ${reason}; open ${item.url ?? ""}`,
   });
   if (size > MAX_READ_BYTES) return notShown(`larger than ${MAX_READ_BYTES} bytes`);
   if (typeof url !== "string" || isRecord(meta.folder)) return notShown("not a text file");
-  const response = await graph.download(url);
-  if (response.bytes.byteLength > MAX_READ_BYTES) {
-    return notShown(`larger than ${MAX_READ_BYTES} bytes`);
+  let response;
+  try {
+    response = await graph.download(url, MAX_READ_BYTES);
+  } catch (error) {
+    // specs/office.md#sharepoint: the download is abandoned past the limit; the result says so.
+    if (error instanceof TooLarge) return notShown(`larger than ${MAX_READ_BYTES} bytes`);
+    throw error;
   }
   let text: string;
   try {
@@ -111,7 +115,7 @@ export async function runSharePoint(input: Input, graph: Graph): Promise<ActionO
       const found = hits(body);
       const items = found.hits.slice(0, input.count).map((hit) => ({
         ...driveItem(isRecord(hit.resource) ? hit.resource : {}),
-        summary: field(hit, "summary"),
+        summary: field(hit, "summary", true),
       }));
       return { kind: "list", items, more: found.more || found.hits.length > input.count };
     }

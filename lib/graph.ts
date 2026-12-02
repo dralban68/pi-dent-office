@@ -11,7 +11,7 @@ import {
   type FetchFunction,
   type HttpResponse,
 } from "./http.ts";
-import { cleanBody, cleanHtmlText } from "./text.ts";
+import { cleanBody, cleanHtmlText, cleanLine } from "./text.ts";
 
 /** An item as shown: ordered fields, the empty ones left out when rendered. */
 export type Item = Readonly<Record<string, string>>;
@@ -20,8 +20,10 @@ export interface ActionOutput {
   readonly kind: "list" | "item" | "write";
   readonly items: readonly Item[];
   readonly more: boolean;
-  /** The single item's text body, or extra lines of a write or item. */
+  /** The single item's text body; shown between the untrusted markers. */
   readonly body?: string;
+  /** A trusted line shown after the item. */
+  readonly note?: string;
 }
 
 export interface GraphRequest {
@@ -84,8 +86,8 @@ export class Graph {
   }
 
   /** A GET of a URL outside Graph, without the Authorization header. */
-  async download(url: string): Promise<HttpResponse> {
-    const response = await send(this.#fetch, { url, method: "GET" }, this.#signal);
+  async download(url: string, maxBytes: number): Promise<HttpResponse> {
+    const response = await send(this.#fetch, { url, method: "GET" }, this.#signal, maxBytes);
     if (!isOk(response.status)) throw statusFailure(response);
     return response;
   }
@@ -117,14 +119,14 @@ export function collection(body: Record<string, unknown>): {
   };
 }
 
-/** The value at a dotted path, as cleaned single-line text, or `""`. */
-export function field(source: unknown, path: string): string {
+/** The value at a dotted path, as cleaned single-line text (HTML only if `html`), or `""`. */
+export function field(source: unknown, path: string, html = false): string {
   let node: unknown = source;
   for (const key of path.split(".")) {
     if (!isRecord(node)) return "";
     node = node[key];
   }
-  if (typeof node === "string") return cleanHtmlText(node);
+  if (typeof node === "string") return html ? cleanHtmlText(node) : cleanLine(node);
   if (typeof node === "number" || typeof node === "boolean") return String(node);
   return "";
 }

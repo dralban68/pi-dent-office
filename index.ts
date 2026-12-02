@@ -31,7 +31,7 @@ export default function piDentOffice(pi: ExtensionAPI): void {
     if (reported || !ctx.hasUI) return;
     reported = true;
     for (const message of config.diagnostics) {
-      ctx.ui.notify(`pi-dent-office: ${message}`, "warning");
+      ctx.ui.notify(message, "warning");
     }
   });
 }

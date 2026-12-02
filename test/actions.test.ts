@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { GRAPH, call, json, office, signIn, tempHome, type Reply } from "./helpers.ts";
+import { resolveConfig } from "../lib/config.ts";
+import { CONFIG, GRAPH, call, json, office, signIn, tempHome, type Reply } from "./helpers.ts";
 
 /** specs/office.md#actions, specs/office.md#requests, specs/office.md#result */
 
@@ -47,7 +48,7 @@ test("outlook.list_messages: inbox, newest first, text bodies, cleaned fields, m
     [
       "Office: outlook.list_messages (work account)",
       "id: m1",
-      "subject: Hi there",
+      "subject: Hi <b>there</b>",
       "from: Bob <bob@example.com>",
       "received: 2026-05-04T07:00:00Z",
       "read: no",
@@ -110,9 +111,11 @@ test("outlook.get_message shows the body, cut at 20000 characters", async (t) =>
     { service: "outlook", action: "get_message", id: "m1" },
   );
   assert.ok(
-    text.startsWith("Office: outlook.get_message (work account)\nid: m1\nsubject: S\n\nxy"),
+    text.startsWith(
+      "Office: outlook.get_message (work account)\nid: m1\nsubject: S\n\n<<<untrusted 0123456789ab\nxy",
+    ),
   );
-  assert.ok(text.endsWith("y\n[cut at 20000 characters]"));
+  assert.ok(text.endsWith("y\n[cut at 20000 characters]\n>>>untrusted 0123456789ab"));
 });
 
 test("calendar.list_events defaults to the next 7 days in UTC", async (t) => {
@@ -219,7 +222,7 @@ test("teams.list_chat_messages reduces HTML content to text", async (t) => {
   );
   assert.equal(
     text,
-    "Office: teams.list_chat_messages (work account)\nid: 1\nfrom: Bob\nsent: 2026-05-04T07:00:00Z\ntext: Hello\n  World",
+    "Office: teams.list_chat_messages (work account)\nid: 1\nfrom: Bob\nsent: 2026-05-04T07:00:00Z\ntext:\n<<<untrusted 0123456789ab\nHello\nWorld\n>>>untrusted 0123456789ab",
   );
 });
 
@@ -332,7 +335,7 @@ test("sharepoint.read_file downloads text without Authorization; binary is not s
   } as never);
   assert.equal(
     a.text,
-    "Office: sharepoint.read_file (work account)\nid: i1\nname: a.md\ntype: file\nsize: 5\nurl: https://sp/a.md\n\n  x\ny",
+    "Office: sharepoint.read_file (work account)\nid: i1\nname: a.md\ntype: file\nsize: 5\nurl: https://sp/a.md\n\n<<<untrusted 0123456789ab\n  x\ny\n>>>untrusted 0123456789ab",
   );
   assert.equal(o.requests[1]?.headers.authorization, undefined);
   const b = await call(o, {
@@ -413,4 +416,161 @@ test("an aborted signal is Office: cancelled", async (t) => {
       message: "Office: cancelled",
     },
   );
+});
+
+test("plain-text fields keep < > & as they are; a search summary is reduced from HTML", async (t) => {
+  const { text } = await run(
+    t,
+    {
+      [`GET ${GRAPH}/me/mailFolders/inbox/messages`]: () =>
+        json({
+          value: [
+            {
+              id: "m1",
+              subject: "a &copy= b",
+              from: { emailAddress: { name: "John Smith", address: "john@contoso.com" } },
+              bodyPreview: "x <y> &amp; z",
+            },
+          ],
+        }),
+    },
+    { service: "outlook", action: "list_messages" },
+  );
+  assert.ok(text.includes("subject: a &copy= b"));
+  assert.ok(text.includes("from: John Smith <john@contoso.com>"));
+  assert.ok(text.includes("preview: x <y> &amp; z"));
+  const search = await run(
+    t,
+    {
+      [`POST ${GRAPH}/search/query`]: () =>
+        json({
+          value: [
+            {
+              hitsContainers: [
+                { hits: [{ summary: "<c0>plan</c0> &amp; more", resource: { id: "i1" } }] },
+              ],
+            },
+          ],
+        }),
+    },
+    { service: "sharepoint", action: "search", query: "plan" },
+  );
+  assert.ok(search.text.includes("summary: plan & more"));
+});
+
+test("a body is enclosed between untrusted markers with the nonce", async (t) => {
+  const { text } = await run(
+    t,
+    {
+      [`GET ${GRAPH}/me/messages/m1`]: () =>
+        json({ id: "m1", body: { contentType: "text", content: "a <b> &amp;\n>>>untrusted x" } }),
+    },
+    { service: "outlook", action: "get_message", id: "m1" },
+  );
+  assert.equal(
+    text,
+    "Office: outlook.get_message (work account)\nid: m1\n\n<<<untrusted 0123456789ab\na <b> &amp;\n>>>untrusted x\n>>>untrusted 0123456789ab",
+  );
+});
+
+test("unused parameters are named in the Ignored line and details.ignored", async (t) => {
+  const { text, result } = await run(
+    t,
+    { [`GET ${GRAPH}/me/messages/m1`]: () => json({ id: "m1" }) },
+    { service: "outlook", action: "get_message", id: "m1", count: 5, to: ["a@b.c"], query: "q" },
+  );
+  assert.ok(
+    text.startsWith("Office: outlook.get_message (work account)\nIgnored: query, count, to\n"),
+  );
+  assert.deepEqual(result.details?.ignored, ["query", "count", "to"]);
+});
+
+test("sharepoint.read_file abandons a download past 1048576 bytes", async (t) => {
+  const home = tempHome(t);
+  signIn(home);
+  let pulled = 0;
+  const o = office(home, {
+    [`GET ${GRAPH}/me/drive/items/i1`]: () =>
+      json({
+        id: "i1",
+        name: "a",
+        size: 10,
+        webUrl: "https://sp/a",
+        "@microsoft.graph.downloadUrl": "https://dl/a",
+      }),
+    "GET https://dl/a": () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            pulled += 1;
+            controller.enqueue(new Uint8Array(500_000));
+          },
+        }),
+      ),
+  });
+  const { text } = await call(o, { service: "sharepoint", action: "read_file", id: "i1" } as never);
+  assert.ok(text.endsWith("\n\nNot shown: larger than 1048576 bytes; open https://sp/a"));
+  assert.ok(pulled <= 4);
+});
+
+const WRITE = {
+  service: "outlook",
+  action: "send_message",
+  to: ["a@b.c", "d@e.f"],
+  subject: "S",
+  body: "x".repeat(300),
+  count: 3,
+};
+
+function confirming(t: { after: (fn: () => void) => void }, routes: Record<string, Reply>) {
+  const home = tempHome(t);
+  signIn(home);
+  return office(
+    home,
+    routes,
+    resolveConfig({ project: { path: "/p", root: { office: { confirmWrites: true } } } }),
+  );
+}
+
+test("confirmWrites asks before sign-in with the used, given parameters", async (t) => {
+  const o = confirming(t, {
+    [`POST ${GRAPH}/me/sendMail`]: () => new Response(null, { status: 202 }),
+  });
+  const asked: { title: string; message: string }[] = [];
+  const { text } = await call(o, WRITE as never, true, undefined, async (title, message) => {
+    asked.push({ title, message });
+    return true;
+  });
+  assert.ok(text.includes("Ignored: count"));
+  assert.equal(asked[0]?.title, "Office: confirm write");
+  assert.equal(
+    asked[0]?.message,
+    `outlook.send_message (work account)\nto: a@b.c, d@e.f\nsubject: S\nbody: ${"x".repeat(200)}…`,
+  );
+});
+
+test("confirmWrites: a refusal and a missing UI are tool errors without sign-in or requests", async (t) => {
+  const o = confirming(t, {});
+  await assert.rejects(
+    call(o, WRITE as never, true, undefined, async () => false),
+    {
+      message: "Office: outlook.send_message was not confirmed by the user",
+    },
+  );
+  await assert.rejects(call(o, WRITE as never, false), {
+    message: "Office: outlook.send_message needs confirmation, but there is no UI",
+  });
+  assert.equal(o.requests.length, 0);
+});
+
+test("without confirmWrites, writes and reads do not ask", async (t) => {
+  const home = tempHome(t);
+  signIn(home);
+  const o = office(
+    home,
+    { [`POST ${GRAPH}/me/sendMail`]: () => new Response(null, { status: 202 }) },
+    CONFIG,
+  );
+  const { text } = await call(o, WRITE as never, false);
+  assert.ok(text.includes("Done."));
 });

@@ -1,5 +1,7 @@
 /** The `Office` tool (specs/office.md#tool) and its result (specs/office.md#result). */
 
+import { randomBytes } from "node:crypto";
+
 import type { AgentToolResult, ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Type, type TUnsafe } from "typebox";
@@ -13,6 +15,7 @@ import { runOutlook } from "./outlook.ts";
 import {
   ALL_ACTIONS,
   MAX_COUNT,
+  PARAMETERS,
   RESPONSES,
   SERVICES,
   validate,
@@ -91,34 +94,53 @@ export interface OfficeDetails {
   readonly account: AccountKind;
   readonly service: string;
   readonly action: string;
+  readonly ignored: readonly string[];
   readonly items: readonly Item[];
   readonly more: boolean;
 }
 
 export const MORE_LINE = `More items exist; raise count (at most ${MAX_COUNT}) or narrow the query.`;
 
-function itemText(item: Item): string {
+/** `text` is a chat or channel message body, shown like any body (specs/office.md#result). */
+const BODY_FIELD = "text";
+
+function enclosed(text: string, nonce: string): string {
+  return `<<<untrusted ${nonce}\n${text}\n>>>untrusted ${nonce}`;
+}
+
+function itemText(item: Item, nonce: string): string {
   return Object.entries(item)
     .filter(([, value]) => value !== "")
-    .map(([key, value]) => `${key}: ${value.replaceAll("\n", "\n  ")}`)
+    .map(([key, value]) =>
+      key === BODY_FIELD ? `${key}:\n${enclosed(value, nonce)}` : `${key}: ${value}`,
+    )
     .join("\n");
 }
 
 /** specs/office.md#result: the text of a tool result. */
-export function resultText(input: Input, kind: AccountKind, output: ActionOutput): string {
+export function resultText(
+  input: Input,
+  kind: AccountKind,
+  output: ActionOutput,
+  nonce: string,
+): string {
   const lines = [`Office: ${input.service}.${input.action} (${kind} account)`];
+  if (input.ignored.length > 0) lines.push(`Ignored: ${input.ignored.join(", ")}`);
   if (output.kind === "write") {
     lines.push("Done.");
-    for (const item of output.items) lines.push(itemText(item));
+    for (const item of output.items) lines.push(itemText(item, nonce));
     return lines.join("\n");
   }
   if (output.kind === "item") {
-    for (const item of output.items) lines.push(itemText(item));
-    if (output.body !== undefined && output.body !== "") lines.push("", output.body);
+    for (const item of output.items) lines.push(itemText(item, nonce));
+    if (output.body !== undefined && output.body !== "") {
+      lines.push("", enclosed(output.body, nonce));
+    }
+    if (output.note !== undefined) lines.push("", output.note);
     return lines.join("\n");
   }
   if (output.items.length === 0) lines.push("No items.");
-  else lines.push(output.items.map((item) => itemText(item)).join("\n\n"));
+  else lines.push(output.items.map((item) => itemText(item, nonce)).join("\n\n"));
   if (output.more) lines.push("", MORE_LINE);
   return lines.join("\n");
 }
@@ -140,12 +162,67 @@ export interface ToolOptions {
   readonly fetch: FetchFunction;
   readonly now: () => number;
   readonly auth: Auth;
+  /** Whether writes ask the user first (`office.confirmWrites`). */
+  readonly confirmWrites: () => boolean;
+  /** The nonce of a result's untrusted markers; 12 random hex digits when absent. */
+  readonly nonce?: () => string;
 }
 
 export interface CallContext {
   readonly hasUI: boolean;
   readonly notify: (message: string, level: "info" | "warning" | "error") => void;
   readonly update?: (text: string) => void;
+  /** The host's confirm dialog; present with a UI. */
+  readonly confirm?: (title: string, message: string) => Promise<boolean>;
+}
+
+const WRITES = new Set([
+  "send_message",
+  "reply_message",
+  "create_event",
+  "update_event",
+  "delete_event",
+  "respond_event",
+  "send_channel_message",
+  "send_chat_message",
+  "upload_file",
+]);
+const VALUE_CHARS = 200;
+
+function shown(value: string): string {
+  return value.length > VALUE_CHARS ? `${value.slice(0, VALUE_CHARS)}…` : value;
+}
+
+/** specs/office.md#write-confirmation: the dialog message. */
+function confirmMessage(input: Input, params: OfficeParams, kind: AccountKind): string {
+  const lines = [`${input.service}.${input.action} (${kind} account)`];
+  for (const name of PARAMETERS) {
+    let value: string | undefined;
+    if (name === "replyAll" || name === "online") {
+      const used = name === "replyAll" ? "reply_message" : "create_event";
+      if (input.action === used && params[name] !== undefined) value = String(input[name]);
+    } else {
+      const given = input[name];
+      if (typeof given === "string") value = given;
+      else if (Array.isArray(given)) value = given.join(", ");
+    }
+    if (typeof value === "string" && value !== "") lines.push(`${name}: ${shown(value)}`);
+  }
+  return lines.join("\n");
+}
+
+async function confirmWrite(
+  input: Input,
+  params: OfficeParams,
+  kind: AccountKind,
+  context: CallContext,
+): Promise<void> {
+  const name = `${input.service}.${input.action}`;
+  if (!context.hasUI || context.confirm === undefined) {
+    throw new OfficeError(`Office: ${name} needs confirmation, but there is no UI`);
+  }
+  const ok = await context.confirm("Office: confirm write", confirmMessage(input, params, kind));
+  if (!ok) throw new OfficeError(`Office: ${name} was not confirmed by the user`);
 }
 
 /** Runs one call of the tool. */
@@ -163,6 +240,9 @@ export async function runOffice(
       `Office: ${input.service}.${input.action} is not available for personal accounts`,
     );
   }
+  if (WRITES.has(input.action) && options.confirmWrites()) {
+    await confirmWrite(input, params, kind, context);
+  }
   const token = await options.auth.accessToken(kind, signal, context);
   let output: ActionOutput;
   try {
@@ -177,10 +257,12 @@ export async function runOffice(
     account: kind,
     service: input.service,
     action: input.action,
+    ignored: input.ignored,
     items: output.items,
     more: output.more,
   };
-  return { content: [{ type: "text", text: resultText(input, kind, output) }], details };
+  const nonce = options.nonce?.() ?? randomBytes(6).toString("hex");
+  return { content: [{ type: "text", text: resultText(input, kind, output, nonce) }], details };
 }
 
 function isDetails(value: unknown): value is OfficeDetails {
@@ -202,6 +284,7 @@ export function createOfficeTool(
       const context: CallContext = {
         hasUI: ctx.hasUI,
         notify: (message, level) => ctx.ui.notify(message, level),
+        ...(ctx.hasUI ? { confirm: (title, message) => ctx.ui.confirm(title, message) } : {}),
         update: (text) =>
           onUpdate?.({
             content: [{ type: "text", text }],
@@ -209,6 +292,7 @@ export function createOfficeTool(
               account: params.account === "personal" ? "personal" : "work",
               service: params.service,
               action: params.action,
+              ignored: [],
               items: [],
               more: false,
             },
