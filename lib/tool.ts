@@ -234,7 +234,8 @@ export async function runOffice(
 ): Promise<AgentToolResult<OfficeDetails>> {
   const input = validate(params);
   checkUpload(input);
-  const kind = input.account ?? options.auth.defaultKind(context.notify);
+  const kind =
+    input.account ?? options.auth.defaultKind(context.hasUI ? context.notify : undefined);
   if (kind === "personal" && workOnly(input.service, input.action)) {
     throw new OfficeError(
       `Office: ${input.service}.${input.action} is not available for personal accounts`,

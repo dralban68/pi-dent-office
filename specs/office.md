@@ -270,7 +270,9 @@ When a call needs a device sign-in:
 - With a UI, the tool MUST show the prompt through `notify` at level `info` and as a partial result,
   then wait for the sign-in. An aborted signal ends the wait with `Office: cancelled`; polling goes
   on.
-- Without a UI, the tool error is the prompt followed by ` Then call Office again.`
+- Without a UI, the tool error is the prompt followed by ` Then call Office again.`; when the
+  previous device sign-in of the kind failed without a caller, the error is that failure's text, a
+  line feed, then this.
 
 A failed request while polling (a timeout, a network error, a 5xx status, or a body that is not
 JSON) does not end the device sign-in: polling goes on at the current interval until `expires_in`
@@ -392,8 +394,10 @@ Both kinds use `office.clientId`. The `work` kind uses `office.tenant` and `offi
 `Calendars.ReadWrite`, `Files.ReadWrite.All`. The scopes sent are a kind's scopes plus
 `offline_access`, `openid` and `profile`, each once. A tenant is `common`, `organizations`,
 `consumers`, a UUID, or a domain name. A value of the wrong type or form, and an unknown key, is a
-diagnostic `pi-dent-office: <source>: office.<key> must be <form>` (`<form>` as the table's type,
-a scope list as `a non-empty array of scope names`), or for unknown keys
+diagnostic `pi-dent-office: <source>: office.<key> must be <form>` (`<form>`: `a UUID` for a client ID,
+`common, organizations, consumers, a UUID or a domain` for a tenant, `a non-empty array of scope
+names` for a scope list, `work or personal` for an account kind, `a boolean` for
+`office.confirmWrites`), or for unknown keys
 `pi-dent-office: <source>: office has unknown keys <keys>` (`, `-joined, sorted), where `<source>`
 is the file that set it, shown
 through `notify` at level `warning` at `session_start` with a UI, and the setting falls back to its

@@ -241,7 +241,7 @@ function scopeList(value: unknown): string[] | undefined {
   return items.length > 0 && valid.length === items.length ? withAlways(valid) : undefined;
 }
 
-const TENANT_FORMS = "string";
+const TENANT_FORMS = "common, organizations, consumers, a UUID or a domain";
 
 /** The configuration from the parsed layers and the environment (specs/office.md#configuration). */
 export function resolveConfig(
@@ -271,7 +271,7 @@ export function resolveConfig(
       diagnostics.push(`pi-dent-office: ${name} must be ${message}`);
     return value !== undefined && valid(value) ? value : undefined;
   };
-  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "UUID string") ?? clientId;
+  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "a UUID") ?? clientId;
   tenant = fromEnv("PI_DENT_OFFICE_TENANT", isTenant, TENANT_FORMS) ?? tenant;
   const envAccount = fromEnv("PI_DENT_OFFICE_ACCOUNT", isAccountKind, "work or personal");
   if (isAccountKind(envAccount)) defaultAccount = envAccount;
@@ -290,7 +290,7 @@ export function resolveConfig(
   if (Object.hasOwn(settings, "clientId")) {
     const value = nonEmpty(settings.clientId);
     if (value !== undefined && isUuid(value)) clientId = value;
-    else report("clientId", "UUID string");
+    else report("clientId", "a UUID");
   }
   if (Object.hasOwn(settings, "tenant")) {
     const value = nonEmpty(settings.tenant);
@@ -314,7 +314,7 @@ export function resolveConfig(
   }
   if (Object.hasOwn(settings, "confirmWrites")) {
     if (typeof settings.confirmWrites === "boolean") confirmWrites = settings.confirmWrites;
-    else report("confirmWrites", "boolean");
+    else report("confirmWrites", "a boolean");
   }
   for (const layer of ordered) {
     const owned = unknownKeys(settings, ROOT_KEYS).filter((key) => ownerOf(key) === layer.path);
