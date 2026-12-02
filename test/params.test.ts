@@ -161,3 +161,23 @@ test("ignored parameters are listed in registration order", () => {
   });
   assert.deepEqual(input.ignored, ["query", "to", "replyAll", "path", "content"]);
 });
+
+test("offsets above 23:59 are not date-times", () => {
+  for (const start of [
+    "2026-01-01T10:00+99:99",
+    "2026-01-01T10:00+24:00",
+    "2026-01-01T10:00-00:60",
+  ]) {
+    fails(
+      { service: "calendar", action: "list_events", start },
+      "Office: start must be an ISO 8601 date-time",
+    );
+  }
+  assert.doesNotThrow(() =>
+    validate({
+      service: "calendar",
+      action: "list_events",
+      start: "2026-01-01T10:00-23:59",
+    } as never),
+  );
+});

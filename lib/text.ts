@@ -12,7 +12,7 @@ const WHITE_SPACE = /\p{White_Space}+/gu;
 const NOT_TEXT = "script, style, template, noscript";
 
 export const BODY_CHARS = 20_000;
-const BREAKS = /<br\s*\/?>|<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi;
+const BREAKS = /<br(?:\s[^>]*)?\/?>|<\/(?:p|div|li|tr|h[1-6]|blockquote)>/gi;
 
 /** Step 1: tags removed and character references decoded once, as an HTML body's text. */
 export function stripHtml(text: string): string {

@@ -201,6 +201,10 @@ export function hasZone(value: string): boolean {
 function isDateTime(value: string): boolean {
   const groups = DATE_TIME.exec(value)?.groups;
   if (groups === undefined) return false;
+  const zone = groups.zone;
+  if (zone !== undefined && zone !== "Z") {
+    if (Number(zone.slice(1, 3)) > 23 || Number(zone.slice(4, 6)) > 59) return false;
+  }
   const [y, mo, d, h, mi, sec] = [groups.y, groups.mo, groups.d, groups.h, groups.mi, groups.s].map(
     (part) => Number(part ?? "0"),
   );

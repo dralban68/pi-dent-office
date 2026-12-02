@@ -72,7 +72,10 @@ async function readFile(input: Input, graph: Graph): Promise<ActionOutput> {
     kind: "item",
     items: [item],
     more: false,
-    note: `Not shown: ${reason}; open ${item.url ?? ""}`,
+    note:
+      item.url === undefined || item.url === ""
+        ? `Not shown: ${reason}.`
+        : `Not shown: ${reason}; open ${item.url}`,
   });
   if (size > MAX_READ_BYTES) return notShown(`larger than ${MAX_READ_BYTES} bytes`);
   if (typeof url !== "string" || isRecord(meta.folder)) return notShown("not a text file");

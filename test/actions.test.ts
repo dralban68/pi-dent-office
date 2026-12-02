@@ -549,8 +549,29 @@ test("confirmWrites asks before sign-in with the used, given parameters", async 
   );
 });
 
-test("confirmWrites: a refusal and a missing UI are tool errors without sign-in or requests", async (t) => {
-  const o = confirming(t, {});
+function confirmingWithoutAccount(t: { after: (fn: () => void) => void }) {
+  return office(
+    tempHome(t),
+    {},
+    resolveConfig({ project: { path: "/p", root: { office: { confirmWrites: true } } } }),
+  );
+}
+
+test("confirmWrites asks before any request: the dialog sees no sign-in", async (t) => {
+  const o = confirmingWithoutAccount(t);
+  let seen = -1;
+  await assert.rejects(
+    call(o, WRITE as never, true, undefined, async () => {
+      seen = o.requests.length;
+      return false;
+    }),
+  );
+  assert.equal(seen, 0);
+  assert.equal(o.requests.length, 0);
+});
+
+test("confirmWrites: a refusal and a missing UI are tool errors without any request", async (t) => {
+  const o = confirmingWithoutAccount(t);
   await assert.rejects(
     call(o, WRITE as never, true, undefined, async () => false),
     {
