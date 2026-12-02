@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { test } from "node:test";
 
 import { LOGIN, GRAPH, NOW, call, json, office, signIn, tempHome, type Reply } from "./helpers.ts";
