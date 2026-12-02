@@ -10,7 +10,7 @@ const layerAt = (path: string, office: unknown) =>
 const layer = (office: unknown) => layerAt("/p/pi-dent.conf", office);
 const A = "11111111-1111-1111-1111-111111111111";
 const B = "22222222-2222-2222-2222-222222222222";
-const FORM_TENANT = "common, organizations, consumers, a UUID or a domain";
+const FORM_TENANT = "common, organizations, a UUID or a domain";
 
 test("defaults: the Graph CLI client; work on organizations, personal on consumers", () => {
   const config = resolveConfig({});
@@ -213,6 +213,122 @@ test("diagnostics: environment first, then global layer, then project layer", ()
     "pi-dent-office: /g/pi-dent.conf: office has unknown keys bogus",
     "pi-dent-office: /p/pi-dent.conf: office.defaultAccount must be work or personal",
     "pi-dent-office: /p/pi-dent.conf: office.tenant is no longer read; use office.work.tenant",
+  ]);
+});
+
+test("an invalid office.work.clientId falls back to a valid environment value", () => {
+  const config = resolveConfig(
+    { project: layer({ work: { clientId: "bad" } }) },
+    { PI_DENT_OFFICE_WORK_CLIENT_ID: A },
+  );
+  assert.equal(config.work.clientId, A);
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office.work.clientId must be a UUID",
+  ]);
+});
+
+test("a nested key is attributed to the layer that set it", () => {
+  const config = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { work: { clientId: "bad" } }),
+    project: layer({ work: { tenant: "common" } }),
+  });
+  assert.equal(config.work.tenant, "common");
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /g/pi-dent.conf: office.work.clientId must be a UUID",
+  ]);
+});
+
+test("a key invalid in both layers gives one diagnostic naming the project file", () => {
+  const config = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { work: { clientId: "bad" } }),
+    project: layer({ work: { clientId: "worse" } }),
+  });
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office.work.clientId must be a UUID",
+  ]);
+});
+
+test("unknown keys spread over both layers give one diagnostic per layer, global first", () => {
+  const config = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { gone: 1, work: { g: 1 } }),
+    project: layer({ other: 1, work: { p: 1 } }),
+  });
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /g/pi-dent.conf: office has unknown keys gone",
+    "pi-dent-office: /g/pi-dent.conf: office.work has unknown keys g",
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys other",
+    "pi-dent-office: /p/pi-dent.conf: office.work has unknown keys p",
+  ]);
+  const same = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { gone: 1 }),
+    project: layer({ other: 1 }),
+  });
+  assert.deepEqual(same.diagnostics, [
+    "pi-dent-office: /g/pi-dent.conf: office has unknown keys gone",
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys other",
+  ]);
+});
+
+test("within one layer: wrong values, unknown keys, no-longer-read keys, then kind keys", () => {
+  const config = resolveConfig({
+    project: layer({
+      personal: { zz: 1, clientId: "bad" },
+      work: { yy: 1, tenant: "bad" },
+      scopes: ["x"],
+      clientId: A,
+      confirmWrites: "no",
+      unknownOne: 1,
+    }),
+  });
+  assert.deepEqual(config.diagnostics, [
+    `pi-dent-office: /p/pi-dent.conf: office.work.tenant must be ${FORM_TENANT}`,
+    "pi-dent-office: /p/pi-dent.conf: office.personal.clientId must be a UUID",
+    "pi-dent-office: /p/pi-dent.conf: office.confirmWrites must be a boolean",
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys unknownOne",
+    "pi-dent-office: /p/pi-dent.conf: office.clientId is no longer read; use office.work.clientId and office.personal.clientId",
+    "pi-dent-office: /p/pi-dent.conf: office.scopes is no longer read; use office.work.scopes",
+    "pi-dent-office: /p/pi-dent.conf: office.work has unknown keys yy",
+    "pi-dent-office: /p/pi-dent.conf: office.personal has unknown keys zz",
+  ]);
+});
+
+test("environment order: a wrong-form variable before an old one", () => {
+  const config = resolveConfig(
+    {},
+    { PI_DENT_OFFICE_TENANT: "common", PI_DENT_OFFICE_WORK_CLIENT_ID: "bad" },
+  );
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: PI_DENT_OFFICE_WORK_CLIENT_ID must be a UUID",
+    "pi-dent-office: PI_DENT_OFFICE_TENANT is no longer read; use PI_DENT_OFFICE_WORK_TENANT",
+  ]);
+});
+
+test("consumers is not a work tenant, in the configuration or the environment", () => {
+  const config = resolveConfig(
+    { project: layer({ work: { tenant: "consumers" } }) },
+    { PI_DENT_OFFICE_WORK_TENANT: "consumers" },
+  );
+  assert.equal(config.work.tenant, "organizations");
+  assert.deepEqual(config.diagnostics, [
+    `pi-dent-office: PI_DENT_OFFICE_WORK_TENANT must be ${FORM_TENANT}`,
+    `pi-dent-office: /p/pi-dent.conf: office.work.tenant must be ${FORM_TENANT}`,
+  ]);
+});
+
+test("office not an object in the project layer is that layer's only diagnostic", () => {
+  const config = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { work: { clientId: A } }),
+    project: layer([1]),
+  });
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office must be an object",
+  ]);
+  const only = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", "x"),
+    project: layer({ gone: 1 }),
+  });
+  assert.deepEqual(only.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys gone",
   ]);
 });
 

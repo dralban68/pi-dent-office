@@ -216,11 +216,7 @@ export function isUuid(value: string): boolean {
 }
 
 export function isTenant(value: string): boolean {
-  return (
-    ["common", "organizations", "consumers"].includes(value) ||
-    UUID.test(value) ||
-    DOMAIN.test(value)
-  );
+  return ["common", "organizations"].includes(value) || UUID.test(value) || DOMAIN.test(value);
 }
 
 function withAlways(scopes: readonly string[]): string[] {
@@ -233,7 +229,7 @@ function scopeList(value: unknown): string[] | undefined {
   return items.length > 0 && valid.length === items.length ? withAlways(valid) : undefined;
 }
 
-const TENANT_FORMS = "common, organizations, consumers, a UUID or a domain";
+const TENANT_FORMS = "common, organizations, a UUID or a domain";
 const SCOPE_FORM = "a non-empty array of scope names";
 const ROOT_KEYS: readonly string[] = ["work", "personal", "defaultAccount", "confirmWrites"];
 const WORK_KEYS: readonly string[] = ["clientId", "tenant", "scopes"];

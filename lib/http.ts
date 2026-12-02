@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 
+import type { AccountKind } from "./config.ts";
 import { cleanLine } from "./text.ts";
 
 export const REQUEST_TIMEOUT_MS = 30_000;
@@ -39,7 +40,7 @@ export class RequestFailure extends Error {
   }
 
   /** The reason as the tool error shows it, for a call of account kind `kind`. */
-  reasonFor(kind: string): string {
+  reasonFor(kind: AccountKind): string {
     return this.scopesHint
       ? `${this.reason} (check the account's permissions and the scopes of office.${kind})`
       : this.reason;
@@ -181,9 +182,7 @@ export function statusFailure(response: HttpResponse): RequestFailure {
   }
   let hint = "";
   const scopesHint = response.status === 401 || response.status === 403;
-  if (scopesHint) {
-    hint = "";
-  } else if (response.status === 429 || response.status === 503) {
+  if (!scopesHint && (response.status === 429 || response.status === 503)) {
     const after = response.headers.get("retry-after")?.trim() ?? "";
     if (/^\d+$/.test(after)) hint = ` (retry after ${after} s)`;
   }

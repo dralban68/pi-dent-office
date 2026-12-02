@@ -65,6 +65,11 @@ and a kind left out uses the default client:
 }
 ```
 
+The work tenant cannot be `consumers`: that tenant is for personal accounts only.
+
+Accounts stored under the old shared client ID are no longer used once you set a per-kind
+`clientId`: run `/office logout work` and `/office logout personal` before changing a client ID.
+
 With `confirmWrites` `true`, every write asks you to confirm in the UI before signing in, and fails
 without a UI; the default is `false`.
 

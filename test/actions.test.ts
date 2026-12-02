@@ -404,6 +404,22 @@ test("HTTP failures: code and message, permission hint, retry-after", async (t) 
   });
 });
 
+test("a 401 on a personal call names the scopes of office.personal", async (t) => {
+  const home = tempHome(t);
+  signIn(home, { tenant: "consumers" });
+  const o = office(home, {
+    [`GET ${GRAPH}/me/mailFolders/inbox/messages`]: () =>
+      json({ error: { code: "InvalidAuthenticationToken", message: "Bad token" } }, 401),
+  });
+  await assert.rejects(
+    call(o, { service: "outlook", action: "list_messages", account: "personal" } as never),
+    (error: Error) => {
+      assert.match(error.message, /the scopes of office\.personal\)$/);
+      return true;
+    },
+  );
+});
+
 test("an aborted signal is Office: cancelled", async (t) => {
   const home = tempHome(t);
   signIn(home);
