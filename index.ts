@@ -21,9 +21,10 @@ export default function piDentOffice(pi: ExtensionAPI): void {
         .filter((value) => value.startsWith(prefix.trimStart()))
         .map((value) => ({ value, label: value })),
     handler: (args, ctx) =>
-      office.command(args, (message, level) => {
-        if (ctx.hasUI) ctx.ui.notify(message, level);
-      }),
+      office.command(
+        args,
+        ctx.hasUI ? (message, level) => ctx.ui.notify(message, level) : undefined,
+      ),
   });
 
   pi.on("session_start", (_event, ctx) => {

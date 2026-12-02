@@ -51,7 +51,9 @@ export function readStore(path: string): StoreRead {
       return { accounts: [], unreadable: true };
     }
     const accounts = data.accounts.filter((item) => isAccount(item));
-    return { accounts, unreadable: accounts.length !== data.accounts.length };
+    // One malformed entry makes the whole file unreadable, its well-formed accounts included.
+    if (accounts.length !== data.accounts.length) return { accounts: [], unreadable: true };
+    return { accounts, unreadable: false };
   } catch {
     // specs/office.md#token-store: an unparsable file holds no account; the caller reports it.
     return { accounts: [], unreadable: true };

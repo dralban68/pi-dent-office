@@ -58,7 +58,7 @@ export function createOffice(options: OfficeOptions = {}) {
     ...(options.nonce === undefined ? {} : { nonce: options.nonce }),
   });
 
-  function statusLine(kind: AccountKind, notify: Notify): string {
+  function statusLine(kind: AccountKind, notify: Notify | undefined): string {
     const account = auth.account(kind, notify);
     return account === undefined
       ? `Office: ${kind} account not signed in`
@@ -66,28 +66,30 @@ export function createOffice(options: OfficeOptions = {}) {
   }
 
   /** specs/office.md#command. */
-  async function command(args: string, notify: Notify): Promise<void> {
+  async function command(args: string, notify?: Notify): Promise<void> {
+    // Without a UI nothing is shown, and the unreadable-store notice stays unused.
+    const say: Notify = notify ?? (() => {});
     const [verb = "", target, ...rest] = args.trim().split(/\s+/);
     if (rest.length > 0 || (target !== undefined && !isAccountKind(target))) {
-      notify(USAGE, "warning");
+      say(USAGE, "warning");
       return;
     }
     try {
       const kind = target ?? auth.defaultKind(notify);
       if (verb === "login") {
         const account = await auth.login(kind, undefined, notify);
-        notify(`Office: ${kind} account signed in as ${account.username}`, "info");
+        say(`Office: ${kind} account signed in as ${account.username}`, "info");
       } else if (verb === "logout") {
         auth.logout(kind);
-        notify(`Office: ${kind} account signed out`, "info");
+        say(`Office: ${kind} account signed out`, "info");
       } else if ((verb === "status" || verb === "") && target === undefined) {
         const lines = ACCOUNT_KINDS.map((each) => statusLine(each, notify));
-        notify(`${lines.join("\n")}\nOffice: default account ${auth.defaultKind()}`, "info");
+        say(`${lines.join("\n")}\nOffice: default account ${auth.defaultKind(notify)}`, "info");
       } else {
-        notify(USAGE, "warning");
+        say(USAGE, "warning");
       }
     } catch (error) {
-      notify(error instanceof Error ? error.message : String(error), "error");
+      say(error instanceof Error ? error.message : String(error), "error");
     }
   }
 

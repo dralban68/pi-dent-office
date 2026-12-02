@@ -24,6 +24,11 @@ export function stripHtml(text: string): string {
   return body.textContent ?? "";
 }
 
+/** Invisible characters removed, nothing else changed. */
+export function removeInvisible(text: string): string {
+  return text.replace(INVISIBLE, "");
+}
+
 /** Steps 2 and 3: invisible characters removed, white space collapsed, trimmed. */
 export function cleanLine(text: string): string {
   return text.replace(INVISIBLE, "").replace(WHITE_SPACE, " ").trim();

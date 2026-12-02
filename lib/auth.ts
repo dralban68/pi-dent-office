@@ -11,7 +11,7 @@ import {
   send,
   type FetchFunction,
 } from "./http.ts";
-import { cleanLine } from "./text.ts";
+import { cleanLine, removeInvisible } from "./text.ts";
 import {
   findAccount,
   readStore,
@@ -49,6 +49,14 @@ export interface Prompter {
 /** A running device sign-in; registered before its code request returns so that calls join it. */
 interface DeviceSignIn {
   readonly started: Promise<Started>;
+  readonly controller: AbortController;
+  /** Calls still waiting for the code request; none left when it returns means nobody sees the prompt. */
+  readonly callers: { waiting: number };
+}
+
+/** A running refresh; `controller` is aborted by `/office logout`. */
+interface Refresh {
+  readonly promise: Promise<Account | undefined>;
   readonly controller: AbortController;
 }
 
@@ -93,8 +101,9 @@ export function usernameOf(idToken: unknown): string | undefined {
 
 /** specs/office.md#sign-in-errors: the text of an answer with an `error` string, else of its status. */
 function describeFailure(answer: TokenAnswer): string {
-  const error = str(answer.body.error);
-  if (error === undefined) return `HTTP ${answer.status}`;
+  const raw = str(answer.body.error);
+  if (raw === undefined) return `HTTP ${answer.status}`;
+  const error = removeInvisible(raw);
   const first = str(answer.body.error_description)?.split(/\r?\n/)[0];
   const line = first === undefined ? "" : cleanLine(first);
   if (line === "") return error;
@@ -108,7 +117,7 @@ const STOPPED = "stopped by /office logout";
 export class Auth {
   readonly #options: AuthOptions;
   readonly #pending = new Map<string, DeviceSignIn>();
-  readonly #refreshing = new Map<string, Promise<Account | undefined>>();
+  readonly #refreshing = new Map<string, Refresh>();
   /** Failures of sign-ins that had no caller, for the next call (specs/office.md#device-sign-in). */
   readonly #unreported = new Map<string, string>();
   #unreadableReported = false;
@@ -204,14 +213,27 @@ export class Auth {
   }
 
   /** Step 2 of specs/office.md#tokens; `undefined` after `invalid_grant`. */
-  async #refresh(profile: Profile, account: Account): Promise<Account | undefined> {
+  async #refresh(
+    profile: Profile,
+    account: Account,
+    signal: AbortSignal,
+  ): Promise<Account | undefined> {
     const { clientId, tenant, scopes } = profile;
-    const answer = await this.#post(`${authority(tenant)}/token`, {
-      client_id: clientId,
-      grant_type: "refresh_token",
-      refresh_token: account.refreshToken,
-      scope: scopes.join(" "),
-    }).catch(rethrowSignIn);
+    const answer = await this.#post(
+      `${authority(tenant)}/token`,
+      {
+        client_id: clientId,
+        grant_type: "refresh_token",
+        refresh_token: account.refreshToken,
+        scope: scopes.join(" "),
+      },
+      signal,
+    ).catch((error: unknown) => {
+      if (signal.aborted) throw failed(STOPPED);
+      return rethrowSignIn(error);
+    });
+    // `/office logout` stopped the refresh: its tokens are not stored.
+    if (signal.aborted) throw failed(STOPPED);
     if (isOk(answer.status) && str(answer.body.error) === undefined) {
       const refreshed = this.#accountOf(profile, answer.body, account);
       this.#save(refreshed);
@@ -230,6 +252,7 @@ export class Auth {
     signal: AbortSignal | undefined,
     prompter: Prompter,
   ): Promise<string> {
+    throwIfAborted(signal);
     const profile = this.profile(kind);
     const notify = prompter.hasUI ? prompter.notify : undefined;
     const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
@@ -240,7 +263,7 @@ export class Auth {
     }
     const key = keyOf(profile);
     const { entry } = this.#joinOrStart(profile, false);
-    const started = await waitFor(entry.started, signal);
+    const started = await awaitStarted(entry, signal);
     const earlier = this.#unreported.get(key);
     this.#unreported.delete(key);
     const prompt = `${this.#prompt(profile, started)} Then call Office again.`;
@@ -254,11 +277,12 @@ export class Auth {
     notify: Notify,
     update?: (text: string) => void,
   ): Promise<Account> {
+    throwIfAborted(signal);
     const key = keyOf(profile);
     const { entry, starter } = this.#joinOrStart(profile, true);
     let started: Started;
     try {
-      started = await waitFor(entry.started, signal);
+      started = await awaitStarted(entry, signal);
     } catch (error) {
       if (starter && error instanceof Cancelled) this.#reportLater(entry, profile, notify);
       throw error;
@@ -296,6 +320,7 @@ export class Auth {
     signal: AbortSignal | undefined,
     notify: Notify | undefined,
   ): Promise<Account | undefined> {
+    throwIfAborted(signal);
     const stored = this.account(profile.kind, notify);
     if (stored === undefined) return undefined;
     if (stored.expiresAt - EXPIRY_MARGIN_MS > this.#options.now()) return stored;
@@ -303,30 +328,39 @@ export class Auth {
     const key = keyOf(profile);
     let running = this.#refreshing.get(key);
     if (running === undefined) {
-      running = this.#refresh(profile, stored).finally(() => this.#refreshing.delete(key));
+      const controller = new AbortController();
+      const promise = this.#refresh(profile, stored, controller.signal).finally(() => {
+        if (this.#refreshing.get(key)?.controller === controller) this.#refreshing.delete(key);
+      });
+      // Every waiter reports the rejection; with none left it must not go unhandled.
+      promise.catch(() => {});
+      running = { promise, controller };
       this.#refreshing.set(key, running);
     }
-    return waitFor(running, signal);
+    return waitFor(running.promise, signal);
   }
 
   /** `/office login`: signs in to `kind`, showing the prompt through `notify`; the caller reports the outcome. */
   async login(
     kind: AccountKind,
     signal: AbortSignal | undefined,
-    notify: Notify,
+    notify: Notify | undefined,
   ): Promise<Account> {
+    throwIfAborted(signal);
     const profile = this.profile(kind);
     const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
     if (signedIn !== undefined) return signedIn;
-    return this.#signInWithUI(profile, signal, notify);
+    return this.#signInWithUI(profile, signal, notify ?? (() => {}));
   }
 
-  /** `/office logout`: stops a running device sign-in of `kind` and removes its account. */
+  /** `/office logout`: stops a running device sign-in and refresh of `kind` and removes its account. */
   logout(kind: AccountKind): void {
     const profile = this.profile(kind);
     const key = keyOf(profile);
     this.#pending.get(key)?.controller.abort();
     this.#pending.delete(key);
+    this.#refreshing.get(key)?.controller.abort();
+    this.#refreshing.delete(key);
     this.#unreported.delete(key);
     this.#remove(profile.clientId, profile.tenant);
   }
@@ -346,8 +380,9 @@ export class Auth {
     const running = this.#pending.get(key);
     if (running !== undefined) return { entry: running, starter: false };
     const controller = new AbortController();
-    const started = this.#start(profile, key, controller, hasUI);
-    const entry: DeviceSignIn = { started, controller };
+    const callers = { waiting: 0 };
+    const started = this.#start(profile, key, controller, hasUI, callers);
+    const entry: DeviceSignIn = { started, controller, callers };
     this.#pending.set(key, entry);
     // A failed code request ends the entry; the waiters receive the error through `started`.
     started.then(undefined, () => this.#forget(key, controller));
@@ -363,6 +398,7 @@ export class Auth {
     key: string,
     controller: AbortController,
     hasUI: boolean,
+    callers: { readonly waiting: number },
   ): Promise<Started> {
     const { clientId, tenant, scopes } = profile;
     const answer = await this.#post(
@@ -381,6 +417,12 @@ export class Auth {
     }
     if (deviceCode === undefined || userCode === undefined || uri === undefined) {
       throw failed("the code response is incomplete");
+    }
+    if (callers.waiting === 0) {
+      // Every caller stopped before the prompt was known: nobody sees it, so stop, reporting nothing.
+      controller.abort();
+      this.#forget(key, controller);
+      throw failed(STOPPED);
     }
     const expiresIn = positive(answer.body.expires_in, DEFAULT_EXPIRES_S);
     const interval = positive(answer.body.interval, DEFAULT_INTERVAL_S);
@@ -436,9 +478,26 @@ export class Auth {
         wait += SLOW_DOWN_S;
         continue;
       }
-      if (error === undefined && answer.status >= 500) continue;
+      if (answer.status >= 500 || error === "temporarily_unavailable") continue;
       throw failed(describeFailure(answer));
     }
+  }
+}
+
+function throwIfAborted(signal: AbortSignal | undefined): void {
+  if (signal?.aborted) throw new Cancelled();
+}
+
+/** Waits for the code request of `entry`, counted as a caller while it waits. */
+async function awaitStarted(
+  entry: DeviceSignIn,
+  signal: AbortSignal | undefined,
+): Promise<Started> {
+  entry.callers.waiting += 1;
+  try {
+    return await waitFor(entry.started, signal);
+  } finally {
+    entry.callers.waiting -= 1;
   }
 }
 

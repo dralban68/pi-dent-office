@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdirSync, readdirSync } from "node:fs";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "node:test";
 
-import { storePath, writeStore } from "../lib/store.ts";
+import { readStore, storePath, writeStore } from "../lib/store.ts";
 import { account, tempHome } from "./helpers.ts";
 
 /** specs/office.md#token-store */
@@ -29,4 +29,14 @@ test("a directory that cannot be created is the same error", (t) => {
   assert.throws(() => writeStore(path, []), {
     message: /^Office: sign-in failed: cannot write the token store: [A-Z]+$/,
   });
+});
+
+test("one malformed entry makes the store hold no account", (t) => {
+  const path = storePath(tempHome(t));
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(
+    path,
+    JSON.stringify({ version: 1, accounts: [account(), { clientId: "x", tenant: "y" }] }),
+  );
+  assert.deepEqual(readStore(path), { accounts: [], unreadable: true });
 });
