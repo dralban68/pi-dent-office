@@ -15,8 +15,8 @@ come from. Read before changing an action or the sign-in.
 - The default client ID `14d82eec-204b-4c2f-b7e8-296a70dab67e` is Microsoft's first-party public
   client "Microsoft Graph Command Line Tools", the one Microsoft Graph PowerShell uses with
   `Connect-MgGraph -UseDeviceCode`. Tenants that block it, or that require their own app, set
-  `office.clientId` to an app registration with "Allow public client flows" enabled and the
-  delegated permissions of `office.scopes`.
+  `office.work.clientId` (and `office.personal.clientId` for personal accounts) to an app registration with "Allow public client flows" enabled and the
+  delegated permissions of `office.work.scopes`.
 - Personal Microsoft accounts sign in on the `consumers` tenant; `organizations` refuses them with
   "You can't sign in here with a personal account". The default client accepts both (tested
   2026-12-02). For personal accounts, Graph answers Teams endpoints with 401 "Invoked API requires a

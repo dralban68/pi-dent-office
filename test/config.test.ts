@@ -5,7 +5,12 @@ import { DEFAULT_CLIENT_ID, parseLayer, resolveConfig } from "../lib/config.ts";
 
 /** specs/office.md#configuration */
 
-const layer = (office: unknown) => parseLayer("/p/pi-dent.conf", JSON.stringify({ office }), "/p");
+const layerAt = (path: string, office: unknown) =>
+  parseLayer(path, JSON.stringify({ office }), "/p");
+const layer = (office: unknown) => layerAt("/p/pi-dent.conf", office);
+const A = "11111111-1111-1111-1111-111111111111";
+const B = "22222222-2222-2222-2222-222222222222";
+const FORM_TENANT = "common, organizations, consumers, a UUID or a domain";
 
 test("defaults: the Graph CLI client; work on organizations, personal on consumers", () => {
   const config = resolveConfig({});
@@ -23,56 +28,195 @@ test("defaults: the Graph CLI client; work on organizations, personal on consume
   assert.deepEqual(config.diagnostics, []);
 });
 
-test("environment variables apply, and a configuration key wins over them", () => {
+test("each kind takes its own client ID, tenant and scopes", () => {
+  const config = resolveConfig({
+    project: layer({
+      work: { clientId: A, tenant: "contoso.onmicrosoft.com", scopes: ["Mail.Read"] },
+      personal: { clientId: B, scopes: ["Files.Read", "openid"] },
+    }),
+  });
+  assert.equal(config.work.clientId, A);
+  assert.equal(config.work.tenant, "contoso.onmicrosoft.com");
+  assert.deepEqual(config.work.scopes, ["Mail.Read", "offline_access", "openid", "profile"]);
+  assert.equal(config.personal.clientId, B);
+  assert.equal(config.personal.tenant, "consumers");
+  assert.deepEqual(config.personal.scopes, ["Files.Read", "openid", "offline_access", "profile"]);
+  assert.deepEqual(config.diagnostics, []);
+});
+
+test("one kind left out keeps the default client", () => {
+  const config = resolveConfig({ project: layer({ work: { clientId: A } }) });
+  assert.equal(config.work.clientId, A);
+  assert.equal(config.personal.clientId, DEFAULT_CLIENT_ID);
+});
+
+test("placeholders in string values are expanded", () => {
+  const config = parseLayer(
+    "/p/pi-dent.conf",
+    JSON.stringify({ office: { work: { clientId: "${env.MY_ID}" } } }),
+    "/p",
+    { MY_ID: A },
+  );
+  assert.equal(resolveConfig({ project: config }).work.clientId, A);
+});
+
+test("environment variables apply per kind, and a configuration key wins over them", () => {
   const env = {
-    PI_DENT_OFFICE_CLIENT_ID: "11111111-1111-1111-1111-111111111111",
-    PI_DENT_OFFICE_TENANT: "contoso.onmicrosoft.com",
+    PI_DENT_OFFICE_WORK_CLIENT_ID: A,
+    PI_DENT_OFFICE_WORK_TENANT: "contoso.onmicrosoft.com",
+    PI_DENT_OFFICE_PERSONAL_CLIENT_ID: B,
     PI_DENT_OFFICE_ACCOUNT: "personal",
   };
   const fromEnv = resolveConfig({}, env);
+  assert.equal(fromEnv.work.clientId, A);
   assert.equal(fromEnv.work.tenant, "contoso.onmicrosoft.com");
+  assert.equal(fromEnv.personal.clientId, B);
   assert.equal(fromEnv.personal.tenant, "consumers");
   assert.equal(fromEnv.defaultAccount, "personal");
+  assert.deepEqual(fromEnv.diagnostics, []);
   const config = resolveConfig(
     {
-      project: layer({ clientId: "22222222-2222-2222-2222-222222222222", defaultAccount: "work" }),
+      project: layer({
+        work: { clientId: B },
+        personal: { clientId: A },
+        defaultAccount: "work",
+      }),
     },
     env,
   );
-  assert.equal(config.personal.clientId, "22222222-2222-2222-2222-222222222222");
+  assert.equal(config.work.clientId, B);
+  assert.equal(config.work.tenant, "contoso.onmicrosoft.com");
+  assert.equal(config.personal.clientId, A);
   assert.equal(config.defaultAccount, "work");
 });
 
-test("invalid values and unknown keys are diagnostics and fall back", () => {
+test("project values override global ones key by key", () => {
+  const config = resolveConfig({
+    global: layerAt("/g/pi-dent.conf", { work: { clientId: A, tenant: "common" } }),
+    project: layer({ work: { clientId: B } }),
+  });
+  assert.equal(config.work.clientId, B);
+  assert.equal(config.work.tenant, "common");
+});
+
+test("wrong values are diagnostics in table order and fall back", () => {
   const config = resolveConfig(
-    { project: layer({ clientId: "nope", scopes: [], defaultAccount: "school", extra: 1 }) },
-    { PI_DENT_OFFICE_TENANT: "not a tenant" },
+    {
+      project: layer({
+        work: { clientId: "nope", tenant: "not a tenant", scopes: [] },
+        personal: { clientId: 5, scopes: ["a b"] },
+        defaultAccount: "school",
+        confirmWrites: "yes",
+      }),
+    },
+    {
+      PI_DENT_OFFICE_WORK_CLIENT_ID: "bad",
+      PI_DENT_OFFICE_WORK_TENANT: "bad tenant",
+      PI_DENT_OFFICE_PERSONAL_CLIENT_ID: "worse",
+      PI_DENT_OFFICE_ACCOUNT: "school",
+    },
+  );
+  assert.equal(config.work.clientId, DEFAULT_CLIENT_ID);
+  assert.equal(config.work.tenant, "organizations");
+  assert.equal(config.personal.clientId, DEFAULT_CLIENT_ID);
+  assert.equal(config.confirmWrites, false);
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: PI_DENT_OFFICE_WORK_CLIENT_ID must be a UUID",
+    `pi-dent-office: PI_DENT_OFFICE_WORK_TENANT must be ${FORM_TENANT}`,
+    "pi-dent-office: PI_DENT_OFFICE_PERSONAL_CLIENT_ID must be a UUID",
+    "pi-dent-office: PI_DENT_OFFICE_ACCOUNT must be work or personal",
+    "pi-dent-office: /p/pi-dent.conf: office.work.clientId must be a UUID",
+    `pi-dent-office: /p/pi-dent.conf: office.work.tenant must be ${FORM_TENANT}`,
+    "pi-dent-office: /p/pi-dent.conf: office.work.scopes must be a non-empty array of scope names",
+    "pi-dent-office: /p/pi-dent.conf: office.personal.clientId must be a UUID",
+    "pi-dent-office: /p/pi-dent.conf: office.personal.scopes must be a non-empty array of scope names",
+    "pi-dent-office: /p/pi-dent.conf: office.defaultAccount must be work or personal",
+    "pi-dent-office: /p/pi-dent.conf: office.confirmWrites must be a boolean",
+  ]);
+});
+
+test("office, office.work and office.personal must be objects", () => {
+  assert.deepEqual(resolveConfig({ project: layer("x") }).diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office must be an object",
+  ]);
+  const config = resolveConfig({ project: layer({ work: "x", personal: [] }) });
+  assert.equal(config.work.clientId, DEFAULT_CLIENT_ID);
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office.work must be an object",
+    "pi-dent-office: /p/pi-dent.conf: office.personal must be an object",
+  ]);
+});
+
+test("unknown keys of office, office.work and office.personal, sorted", () => {
+  const config = resolveConfig({
+    project: layer({
+      zeta: 1,
+      extra: 1,
+      work: { tenant2: 1, clientId: A, b: 2 },
+      personal: { tenant: "common", c: 3 },
+    }),
+  });
+  assert.equal(config.work.clientId, A);
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office has unknown keys extra, zeta",
+    "pi-dent-office: /p/pi-dent.conf: office.work has unknown keys b, tenant2",
+    "pi-dent-office: /p/pi-dent.conf: office.personal has unknown keys c, tenant",
+  ]);
+});
+
+test("keys of the flat layout are no longer read", () => {
+  const config = resolveConfig({
+    project: layer({
+      clientId: A,
+      tenant: "common",
+      scopes: ["Mail.Read"],
+      personalScopes: ["Mail.Read"],
+    }),
+  });
+  assert.equal(config.work.clientId, DEFAULT_CLIENT_ID);
+  assert.equal(config.work.tenant, "organizations");
+  assert.ok(config.work.scopes.includes("Sites.ReadWrite.All"));
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: /p/pi-dent.conf: office.clientId is no longer read; use office.work.clientId and office.personal.clientId",
+    "pi-dent-office: /p/pi-dent.conf: office.tenant is no longer read; use office.work.tenant",
+    "pi-dent-office: /p/pi-dent.conf: office.scopes is no longer read; use office.work.scopes",
+    "pi-dent-office: /p/pi-dent.conf: office.personalScopes is no longer read; use office.personal.scopes",
+  ]);
+});
+
+test("the old environment variables are no longer read", () => {
+  const config = resolveConfig(
+    {},
+    { PI_DENT_OFFICE_CLIENT_ID: A, PI_DENT_OFFICE_TENANT: "common", PI_DENT_OFFICE_ACCOUNT: "" },
   );
   assert.equal(config.work.clientId, DEFAULT_CLIENT_ID);
   assert.equal(config.work.tenant, "organizations");
   assert.deepEqual(config.diagnostics, [
-    "pi-dent-office: PI_DENT_OFFICE_TENANT must be common, organizations, consumers, a UUID or a domain",
-    "pi-dent-office: /p/pi-dent.conf: office.clientId must be a UUID",
-    "pi-dent-office: /p/pi-dent.conf: office.scopes must be a non-empty array of scope names",
-    "pi-dent-office: /p/pi-dent.conf: office.defaultAccount must be work or personal",
-    "pi-dent-office: /p/pi-dent.conf: office has unknown keys extra",
+    "pi-dent-office: PI_DENT_OFFICE_CLIENT_ID is no longer read; use PI_DENT_OFFICE_WORK_CLIENT_ID and PI_DENT_OFFICE_PERSONAL_CLIENT_ID",
+    "pi-dent-office: PI_DENT_OFFICE_TENANT is no longer read; use PI_DENT_OFFICE_WORK_TENANT",
   ]);
+  assert.deepEqual(resolveConfig({}, { PI_DENT_OFFICE_CLIENT_ID: " " }).diagnostics, []);
 });
 
-test("configured scopes replace each kind's defaults; sign-in scopes are added once", () => {
-  const config = resolveConfig({
-    project: layer({ scopes: ["Mail.Read", "offline_access"], personalScopes: ["Mail.Read"] }),
-  });
-  assert.deepEqual(config.work.scopes, ["Mail.Read", "offline_access", "openid", "profile"]);
-  assert.deepEqual(config.personal.scopes, ["Mail.Read", "offline_access", "openid", "profile"]);
+test("diagnostics: environment first, then global layer, then project layer", () => {
+  const config = resolveConfig(
+    {
+      global: layerAt("/g/pi-dent.conf", { confirmWrites: 1, work: { clientId: "x" }, bogus: 1 }),
+      project: layer({ defaultAccount: "x", tenant: "common" }),
+    },
+    { PI_DENT_OFFICE_PERSONAL_CLIENT_ID: "bad" },
+  );
+  assert.deepEqual(config.diagnostics, [
+    "pi-dent-office: PI_DENT_OFFICE_PERSONAL_CLIENT_ID must be a UUID",
+    "pi-dent-office: /g/pi-dent.conf: office.work.clientId must be a UUID",
+    "pi-dent-office: /g/pi-dent.conf: office.confirmWrites must be a boolean",
+    "pi-dent-office: /g/pi-dent.conf: office has unknown keys bogus",
+    "pi-dent-office: /p/pi-dent.conf: office.defaultAccount must be work or personal",
+    "pi-dent-office: /p/pi-dent.conf: office.tenant is no longer read; use office.work.tenant",
+  ]);
 });
 
 test("office.confirmWrites is a boolean, false by default", () => {
   assert.equal(resolveConfig({}).confirmWrites, false);
   assert.equal(resolveConfig({ project: layer({ confirmWrites: true }) }).confirmWrites, true);
-  const bad = resolveConfig({ project: layer({ confirmWrites: "yes" }) });
-  assert.equal(bad.confirmWrites, false);
-  assert.deepEqual(bad.diagnostics, [
-    "pi-dent-office: /p/pi-dent.conf: office.confirmWrites must be a boolean",
-  ]);
 });

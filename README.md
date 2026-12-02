@@ -46,16 +46,19 @@ Then `/office login work` or `/office login personal` (or both), `/office status
 default client is Microsoft's public "Microsoft Graph Command Line Tools" app. To use your own app
 registration (a public client with the device code flow allowed), or a specific tenant, set them
 in `pi-dent.conf` (`~/.pi/pi-dent/`, or `.pi/pi-dent/` in a project) or in
-`PI_DENT_OFFICE_CLIENT_ID`, `PI_DENT_OFFICE_TENANT` (work accounts) and `PI_DENT_OFFICE_ACCOUNT`
-(the default kind):
+`PI_DENT_OFFICE_WORK_CLIENT_ID`, `PI_DENT_OFFICE_WORK_TENANT`, `PI_DENT_OFFICE_PERSONAL_CLIENT_ID`
+and `PI_DENT_OFFICE_ACCOUNT` (the default kind). Each kind can use its own app registration:
+`office.work` and `office.personal` each take a `clientId` and `scopes` (`work` also a `tenant`),
+and a kind left out uses the default client:
 
 ```jsonc
 {
   "office": {
-    "clientId": "00000000-0000-0000-0000-000000000000",
-    "tenant": "contoso.onmicrosoft.com",
-    "scopes": ["User.Read", "Mail.ReadWrite", "Mail.Send", "ChannelMessage.Read.All"],
-    "personalScopes": ["User.Read", "Mail.ReadWrite", "Calendars.ReadWrite"],
+    "work": {
+      "clientId": "00000000-0000-0000-0000-000000000000",
+      "tenant": "contoso.onmicrosoft.com",
+      "scopes": ["User.Read", "Mail.ReadWrite", "Mail.Send", "ChannelMessage.Read.All"],
+    },
     "defaultAccount": "work",
     "confirmWrites": true,
   },

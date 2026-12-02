@@ -274,7 +274,9 @@ export async function runOffice(
     output = await run(input, new Graph(options.fetch, token, signal), options.now);
   } catch (error) {
     if (error instanceof RequestFailure) {
-      throw new OfficeError(`Office: ${input.service}.${input.action} failed: ${error.reason}`);
+      throw new OfficeError(
+        `Office: ${input.service}.${input.action} failed: ${error.reasonFor(kind)}`,
+      );
     }
     throw error;
   }

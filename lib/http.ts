@@ -29,10 +29,20 @@ export class Cancelled extends OfficeError {
 /** A request failure; the caller prefixes it with `Office: <service>.<action> failed: `. */
 export class RequestFailure extends Error {
   readonly reason: string;
-  constructor(reason: string) {
+  /** Set for 401 and 403: the reason then takes the scopes hint of the call's account kind. */
+  readonly scopesHint: boolean;
+  constructor(reason: string, scopesHint = false) {
     super(reason);
     this.name = "RequestFailure";
     this.reason = reason;
+    this.scopesHint = scopesHint;
+  }
+
+  /** The reason as the tool error shows it, for a call of account kind `kind`. */
+  reasonFor(kind: string): string {
+    return this.scopesHint
+      ? `${this.reason} (check the account's permissions and the scopes of office.${kind})`
+      : this.reason;
   }
 }
 
@@ -170,11 +180,12 @@ export function statusFailure(response: HttpResponse): RequestFailure {
     detail = "";
   }
   let hint = "";
-  if (response.status === 401 || response.status === 403) {
-    hint = " (check the account's permissions and office.scopes)";
+  const scopesHint = response.status === 401 || response.status === 403;
+  if (scopesHint) {
+    hint = "";
   } else if (response.status === 429 || response.status === 503) {
     const after = response.headers.get("retry-after")?.trim() ?? "";
     if (/^\d+$/.test(after)) hint = ` (retry after ${after} s)`;
   }
-  return new RequestFailure(`HTTP ${response.status}${detail}${hint}`);
+  return new RequestFailure(`HTTP ${response.status}${detail}${hint}`, scopesHint);
 }

@@ -13,14 +13,6 @@ import { join } from "node:path";
 import { parseTree, type Node, type ParseError } from "jsonc-parser";
 
 const ROOT_KEY = "office";
-const ROOT_KEYS: readonly string[] = [
-  "clientId",
-  "tenant",
-  "scopes",
-  "personalScopes",
-  "defaultAccount",
-  "confirmWrites",
-];
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -242,6 +234,85 @@ function scopeList(value: unknown): string[] | undefined {
 }
 
 const TENANT_FORMS = "common, organizations, consumers, a UUID or a domain";
+const SCOPE_FORM = "a non-empty array of scope names";
+const ROOT_KEYS: readonly string[] = ["work", "personal", "defaultAccount", "confirmWrites"];
+const WORK_KEYS: readonly string[] = ["clientId", "tenant", "scopes"];
+const PERSONAL_KEYS: readonly string[] = ["clientId", "scopes"];
+/** Keys of the earlier flat layout and what replaces them. */
+const LEGACY_KEYS: readonly (readonly [string, string])[] = [
+  ["clientId", "office.work.clientId and office.personal.clientId"],
+  ["tenant", "office.work.tenant"],
+  ["scopes", "office.work.scopes"],
+  ["personalScopes", "office.personal.scopes"],
+];
+const LEGACY_ENV: readonly (readonly [string, string])[] = [
+  [
+    "PI_DENT_OFFICE_CLIENT_ID",
+    "PI_DENT_OFFICE_WORK_CLIENT_ID and PI_DENT_OFFICE_PERSONAL_CLIENT_ID",
+  ],
+  ["PI_DENT_OFFICE_TENANT", "PI_DENT_OFFICE_WORK_TENANT"],
+];
+
+interface Finding {
+  readonly owner: string;
+  readonly order: number;
+  readonly text: string;
+}
+
+interface EnvironmentValues {
+  readonly diagnostics: string[];
+  readonly workClient: string | undefined;
+  readonly workTenant: string | undefined;
+  readonly personalClient: string | undefined;
+  readonly envAccount: AccountKind | undefined;
+}
+
+/** The environment fallbacks and their diagnostics, in the order of the spec. */
+function readEnvironment(env: Environment): EnvironmentValues {
+  const diagnostics: string[] = [];
+  const read = (name: string, valid: (value: string) => boolean, message: string) => {
+    const value = nonEmpty(env[name]);
+    if (value !== undefined && !valid(value)) {
+      diagnostics.push(`pi-dent-office: ${name} must be ${message}`);
+      return;
+    }
+    return value;
+  };
+  const workClient = read("PI_DENT_OFFICE_WORK_CLIENT_ID", isUuid, "a UUID");
+  const workTenant = read("PI_DENT_OFFICE_WORK_TENANT", isTenant, TENANT_FORMS);
+  const personalClient = read("PI_DENT_OFFICE_PERSONAL_CLIENT_ID", isUuid, "a UUID");
+  const account = read("PI_DENT_OFFICE_ACCOUNT", isAccountKind, "work or personal");
+  for (const [name, replacement] of LEGACY_ENV) {
+    if (nonEmpty(env[name]) !== undefined) {
+      diagnostics.push(`pi-dent-office: ${name} is no longer read; use ${replacement}`);
+    }
+  }
+  return {
+    diagnostics,
+    workClient,
+    workTenant,
+    personalClient,
+    envAccount: isAccountKind(account) ? account : undefined,
+  };
+}
+
+function clientOf(value: unknown): string | undefined {
+  const text = nonEmpty(value);
+  return text !== undefined && isUuid(text) ? text : undefined;
+}
+
+function tenantOf(value: unknown): string | undefined {
+  const text = nonEmpty(value);
+  return text !== undefined && isTenant(text) ? text : undefined;
+}
+
+/** The findings' texts, global layer first, each layer's in the order found. */
+function sortedTexts(findings: readonly Finding[], layers: readonly ConfigLayer[]): string[] {
+  const rank = (path: string): number => layers.findIndex((layer) => layer.path === path);
+  return findings
+    .toSorted((a, b) => rank(a.owner) - rank(b.owner) || a.order - b.order)
+    .map((finding) => finding.text);
+}
 
 /** The configuration from the parsed layers and the environment (specs/office.md#configuration). */
 export function resolveConfig(
@@ -254,82 +325,95 @@ export function resolveConfig(
   const ownerOf = (...path: string[]): string =>
     [...ordered].toReversed().find((layer) => declares(layer.root, [ROOT_KEY, ...path]))?.path ??
     "";
-  const diagnostics: string[] = [];
-  let clientId = DEFAULT_CLIENT_ID;
-  let tenant = DEFAULT_TENANT;
-  let scopes = withAlways(DEFAULT_SCOPES);
-  let personalScopes = withAlways(DEFAULT_PERSONAL_SCOPES);
-  let defaultAccount: AccountKind | undefined;
-  let confirmWrites = false;
-  const fromEnv = (
-    name: string,
-    valid: (value: string) => boolean,
-    message: string,
-  ): string | undefined => {
-    const value = nonEmpty(env[name]);
-    if (value !== undefined && !valid(value))
-      diagnostics.push(`pi-dent-office: ${name} must be ${message}`);
-    return value !== undefined && valid(value) ? value : undefined;
+  const {
+    diagnostics: envDiagnostics,
+    workClient,
+    workTenant,
+    personalClient,
+    envAccount,
+  } = readEnvironment(env);
+  const findings: Finding[] = [];
+  let order = 0;
+  const found = (owner: string, text: string): void => {
+    findings.push({ owner, order, text: `pi-dent-office: ${owner}: ${text}` });
+    order += 1;
   };
-  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "a UUID") ?? clientId;
-  tenant = fromEnv("PI_DENT_OFFICE_TENANT", isTenant, TENANT_FORMS) ?? tenant;
-  const envAccount = fromEnv("PI_DENT_OFFICE_ACCOUNT", isAccountKind, "work or personal");
-  if (isAccountKind(envAccount)) defaultAccount = envAccount;
+  let defaultAccount: AccountKind | undefined = envAccount;
+  let confirmWrites = false;
 
   let merged: unknown;
   for (const layer of ordered) {
     if (declares(layer.root, [ROOT_KEY])) merged = mergeValues(merged, layer.root[ROOT_KEY]);
   }
   const settings = isRecord(merged) ? merged : {};
-  if (merged !== undefined && !isRecord(merged)) {
-    diagnostics.push(`pi-dent-office: ${ownerOf()}: office must be an object`);
-  }
-  const report = (key: string, message: string): void => {
-    diagnostics.push(`pi-dent-office: ${ownerOf(key)}: office.${key} must be ${message}`);
+  if (merged !== undefined && !isRecord(merged)) found(ownerOf(), "office must be an object");
+
+  const kindSettings = (kind: AccountKind): Record<string, unknown> => {
+    if (!Object.hasOwn(settings, kind)) return {};
+    const value = settings[kind];
+    if (isRecord(value)) return value;
+    found(ownerOf(kind), `office.${kind} must be an object`);
+    return {};
   };
-  if (Object.hasOwn(settings, "clientId")) {
-    const value = nonEmpty(settings.clientId);
-    if (value !== undefined && isUuid(value)) clientId = value;
-    else report("clientId", "a UUID");
-  }
-  if (Object.hasOwn(settings, "tenant")) {
-    const value = nonEmpty(settings.tenant);
-    if (value !== undefined && isTenant(value)) tenant = value;
-    else report("tenant", TENANT_FORMS);
-  }
-  if (Object.hasOwn(settings, "scopes")) {
-    const value = scopeList(settings.scopes);
-    if (value === undefined) report("scopes", "a non-empty array of scope names");
-    else scopes = value;
-  }
-  if (Object.hasOwn(settings, "personalScopes")) {
-    const value = scopeList(settings.personalScopes);
-    if (value === undefined) report("personalScopes", "a non-empty array of scope names");
-    else personalScopes = value;
-  }
+  const kindObject = (kind: AccountKind): Record<string, unknown> => {
+    const value = settings[kind];
+    return isRecord(value) ? value : {};
+  };
+  const fieldIn =
+    (kind: AccountKind, object: Record<string, unknown>) =>
+    <T>(key: string, parse: (value: unknown) => T | undefined, form: string, fallback: T): T => {
+      if (!Object.hasOwn(object, key)) return fallback;
+      const value = parse(object[key]);
+      if (value !== undefined) return value;
+      found(ownerOf(kind, key), `office.${kind}.${key} must be ${form}`);
+      return fallback;
+    };
+  const workField = fieldIn("work", kindSettings("work"));
+  const work: Profile = {
+    kind: "work",
+    clientId: workField("clientId", clientOf, "a UUID", workClient ?? DEFAULT_CLIENT_ID),
+    tenant: workField("tenant", tenantOf, TENANT_FORMS, workTenant ?? DEFAULT_TENANT),
+    scopes: workField("scopes", scopeList, SCOPE_FORM, withAlways(DEFAULT_SCOPES)),
+  };
+  const personalField = fieldIn("personal", kindSettings("personal"));
+  const personal: Profile = {
+    kind: "personal",
+    clientId: personalField("clientId", clientOf, "a UUID", personalClient ?? DEFAULT_CLIENT_ID),
+    tenant: PERSONAL_TENANT,
+    scopes: personalField("scopes", scopeList, SCOPE_FORM, withAlways(DEFAULT_PERSONAL_SCOPES)),
+  };
   if (Object.hasOwn(settings, "defaultAccount")) {
     const value = nonEmpty(settings.defaultAccount);
     if (isAccountKind(value)) defaultAccount = value;
-    else report("defaultAccount", "work or personal");
+    else found(ownerOf("defaultAccount"), "office.defaultAccount must be work or personal");
   }
   if (Object.hasOwn(settings, "confirmWrites")) {
     if (typeof settings.confirmWrites === "boolean") confirmWrites = settings.confirmWrites;
-    else report("confirmWrites", "a boolean");
+    else found(ownerOf("confirmWrites"), "office.confirmWrites must be a boolean");
   }
-  for (const layer of ordered) {
-    const owned = unknownKeys(settings, ROOT_KEYS).filter((key) => ownerOf(key) === layer.path);
-    if (owned.length > 0) {
-      diagnostics.push(
-        `pi-dent-office: ${layer.path}: office has unknown keys ${owned.join(", ")}`,
-      );
+  const legacy = LEGACY_KEYS.filter(([key]) => Object.hasOwn(settings, key));
+  const unknown = (path: string[], object: Record<string, unknown>, known: readonly string[]) => {
+    const skip = path.length === 0 ? legacy.map(([key]) => key) : [];
+    const extra = unknownKeys(object, [...known, ...skip]);
+    const label = ["office", ...path].join(".");
+    for (const layer of ordered) {
+      const owned = extra.filter((key) => ownerOf(...path, key) === layer.path);
+      if (owned.length > 0) found(layer.path, `${label} has unknown keys ${owned.join(", ")}`);
     }
+  };
+  unknown([], settings, ROOT_KEYS);
+  for (const [key, replacement] of legacy) {
+    found(ownerOf(key), `office.${key} is no longer read; use ${replacement}`);
   }
+  unknown(["work"], kindObject("work"), WORK_KEYS);
+  unknown(["personal"], kindObject("personal"), PERSONAL_KEYS);
+
   return {
-    work: { kind: "work", clientId, tenant, scopes },
-    personal: { kind: "personal", clientId, tenant: PERSONAL_TENANT, scopes: personalScopes },
+    work,
+    personal,
     ...(defaultAccount === undefined ? {} : { defaultAccount }),
     confirmWrites,
-    diagnostics,
+    diagnostics: [...envDiagnostics, ...sortedTexts(findings, ordered)],
   };
 }
 

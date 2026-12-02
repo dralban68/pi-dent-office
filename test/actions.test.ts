@@ -396,7 +396,7 @@ test("HTTP failures: code and message, permission hint, retry-after", async (t) 
     } as never),
     {
       message:
-        "Office: teams.list_channel_messages failed: HTTP 403: Forbidden: Missing scope (check the account's permissions and office.scopes)",
+        "Office: teams.list_channel_messages failed: HTTP 403: Forbidden: Missing scope (check the account's permissions and the scopes of office.work)",
     },
   );
   await assert.rejects(call(o, { service: "teams", action: "list_chats" } as never), {
