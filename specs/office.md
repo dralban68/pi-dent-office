@@ -251,7 +251,7 @@ the call's account kind ([account choice](#account-choice), [configuration](#con
 1. A stored access token that expires more than 60 s after `now` is used.
 2. Otherwise, a stored refresh token is redeemed at
    `https://login.microsoftonline.com/{tenant}/oauth2/v2.0/token` with `grant_type`
-   `refresh_token` and the configured scopes; the new tokens are stored. When the token endpoint
+   `refresh_token` and the scopes of the call's account kind; the new tokens are stored. When the token endpoint
    answers `invalid_grant`, the account is removed from the store and step 3 follows; any other
    failure is the tool error of [sign-in errors](#sign-in-errors).
 3. Otherwise a [device sign-in](#device-sign-in) is needed.
@@ -418,16 +418,19 @@ without settings uses Microsoft's public client. Default work scopes:
 `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `Files.ReadWrite.All`,
 `Sites.ReadWrite.All`. Default personal scopes: `User.Read`, `Mail.ReadWrite`, `Mail.Send`,
 `Calendars.ReadWrite`, `Files.ReadWrite.All`. The scopes sent are a kind's scopes plus
-`offline_access`, `openid` and `profile`, each once. A tenant is `common`, `organizations`,
-`consumers`, a UUID, or a domain name. String values may use the placeholders of pi-dent-agent
-`specs/config-file.md`, such as `${env.MY_CLIENT_ID}`.
+`offline_access`, `openid` and `profile`, each once. A work tenant is `common`, `organizations`, a
+UUID, or a domain name; `consumers` is not one, so the two kinds never share a stored account. String values may use the placeholders of pi-dent-agent
+`specs/config-file.md`, such as `${env.MY_CLIENT_ID}`; pi-dent reports a placeholder that does not
+expand, and the value is then absent (an array element removed), as that spec says. String values
+and environment variables are trimmed, and an empty or white-space-only environment variable counts
+as unset.
 
 Diagnostics, each shown through `notify` at level `warning` at `session_start` with a UI, where
 `<source>` is the file that set the key:
 
 - A value of the wrong type or form: `pi-dent-office: <source>: office.<path> must be <form>`, where
   `<path>` is the key below `office` (such as `work.clientId`) and `<form>` is `a UUID` for a
-  client ID, `common, organizations, consumers, a UUID or a domain` for a tenant,
+  client ID, `common, organizations, a UUID or a domain` for a tenant,
   `a non-empty array of scope names` for a scope list, `work or personal` for an account kind,
   `a boolean` for `office.confirmWrites`, and `an object` for `office.work` and `office.personal`.
 - `office` not an object: `pi-dent-office: <source>: office must be an object`.
@@ -451,7 +454,12 @@ no-longer-read ones), then those of the layers, global first. Within a layer: wr
 order of the table, then unknown keys of `office`, then no-longer-read keys, then unknown keys of
 `office.work` and of `office.personal`. A key set in both layers is attributed to the project
 layer only. An invalid configuration value falls back to its environment variable when that is
-valid, else to the default.
+valid, else to the default. A wrong-form environment variable is reported also when a
+configuration key overrides it. Values are validated after the layers are merged, so a value
+overridden by the project layer is not checked. `office must be an object` is the only diagnostic
+of its layer. Unknown keys set in both layers give one diagnostic per layer, global first. The
+no-longer-read keys, and the no-longer-read variables, are reported in the order of their list
+above.
 
 > Note (non-normative): the default client ID is Microsoft's public "Microsoft Graph Command Line
 > Tools" app, so sign-in needs no app registration; `ChannelMessage.Read.All`, needed by
