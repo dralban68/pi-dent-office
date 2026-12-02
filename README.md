@@ -16,6 +16,13 @@ Microsoft Graph: Outlook mail, the calendar, Teams chats and channels, and Share
   | `teams`      | `list_teams`, `list_channels`, `list_channel_messages`, `send_channel_message`, `list_chats`, `list_chat_messages`, `send_chat_message` |
   | `sharepoint` | `search`, `list_sites`, `list_files`, `read_file`, `upload_file`                                                                        |
 
+- **Work and personal accounts.** A work or school account (Microsoft 365) and a personal Microsoft
+  account (Outlook.com, Hotmail, Live) can be signed in side by side; the tool's `account`
+  parameter picks one (`work` or `personal`). Without it, the tool uses `office.defaultAccount`,
+  else the only signed-in kind, else `work`. Personal accounts have mail, calendar and OneDrive, but
+  no Teams and no SharePoint sites or search: the tool says so instead of calling Graph.
+- **Files.** `list_files`, `read_file` and `upload_file` use the user's OneDrive unless a `driveId`
+  or `siteId` is given.
 - **Writes are immediate.** Sending mail, posting to Teams, changing events and uploading files
   happen as soon as the agent calls the action.
 - **Sign-in with a device code.** The first call (or `/office login`) shows a code and the URL
@@ -34,11 +41,13 @@ The exact rules are in [`specs/office.md`](specs/office.md).
 pi install npm:pi-dent-office
 ```
 
-Then `/office login`, `/office status` or `/office logout`. No app registration is needed: the
+Then `/office login work` or `/office login personal` (or both), `/office status`, and
+`/office logout work|personal`. No app registration is needed: the
 default client is Microsoft's public "Microsoft Graph Command Line Tools" app. To use your own app
 registration (a public client with the device code flow allowed), or a specific tenant, set them
 in `pi-dent.conf` (`~/.pi/pi-dent/`, or `.pi/pi-dent/` in a project) or in
-`PI_DENT_OFFICE_CLIENT_ID` and `PI_DENT_OFFICE_TENANT`:
+`PI_DENT_OFFICE_CLIENT_ID`, `PI_DENT_OFFICE_TENANT` (work accounts) and `PI_DENT_OFFICE_ACCOUNT`
+(the default kind):
 
 ```jsonc
 {
@@ -46,6 +55,8 @@ in `pi-dent.conf` (`~/.pi/pi-dent/`, or `.pi/pi-dent/` in a project) or in
     "clientId": "00000000-0000-0000-0000-000000000000",
     "tenant": "contoso.onmicrosoft.com",
     "scopes": ["User.Read", "Mail.ReadWrite", "Mail.Send", "ChannelMessage.Read.All"],
+    "personalScopes": ["User.Read", "Mail.ReadWrite", "Calendars.ReadWrite"],
+    "defaultAccount": "work",
   },
 }
 ```

@@ -67,8 +67,8 @@ export function tempHome(t: { after: (fn: () => void) => void }): string {
 
 export function account(overrides: Partial<Account> = {}): Account {
   return {
-    clientId: CONFIG.clientId,
-    tenant: CONFIG.tenant,
+    clientId: CONFIG.work.clientId,
+    tenant: CONFIG.work.tenant,
     username: "ada@example.com",
     accessToken: "access-1",
     refreshToken: "refresh-1",

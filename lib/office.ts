@@ -4,7 +4,14 @@ import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { Auth, type Notify, type Sleep } from "./auth.ts";
-import { loadOfficeConfig, type Environment, type OfficeConfig } from "./config.ts";
+import {
+  ACCOUNT_KINDS,
+  isAccountKind,
+  loadOfficeConfig,
+  type AccountKind,
+  type Environment,
+  type OfficeConfig,
+} from "./config.ts";
 import type { FetchFunction } from "./http.ts";
 import { createOfficeTool } from "./tool.ts";
 
@@ -18,7 +25,8 @@ export interface OfficeOptions {
   readonly config?: OfficeConfig;
 }
 
-export const USAGE = "Office: usage: /office login | logout | status";
+export const USAGE =
+  "Office: usage: /office login [work|personal] | logout [work|personal] | status";
 
 export function createOffice(options: OfficeOptions = {}) {
   const fetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
@@ -42,24 +50,31 @@ export function createOffice(options: OfficeOptions = {}) {
   });
   const tool = createOfficeTool({ fetch, now, auth });
 
+  function statusLine(kind: AccountKind, notify: Notify): string {
+    const account = auth.account(kind, notify);
+    return account === undefined
+      ? `Office: ${kind} account not signed in`
+      : `Office: ${kind} account signed in as ${account.username} (tenant ${account.tenant}, client ${account.clientId})`;
+  }
+
   /** specs/office.md#command. */
   async function command(args: string, notify: Notify): Promise<void> {
-    const argument = args.trim();
+    const [verb = "", target, ...rest] = args.trim().split(/\s+/);
+    if (rest.length > 0 || (target !== undefined && !isAccountKind(target))) {
+      notify(USAGE, "warning");
+      return;
+    }
     try {
-      if (argument === "login") {
-        const account = await auth.login(undefined, notify);
-        notify(`Office: signed in as ${account.username}`, "info");
-      } else if (argument === "logout") {
-        auth.logout();
-        notify("Office: signed out", "info");
-      } else if (argument === "status" || argument === "") {
-        const account = auth.account(notify);
-        notify(
-          account === undefined
-            ? "Office: not signed in"
-            : `Office: signed in as ${account.username} (tenant ${account.tenant}, client ${account.clientId})`,
-          "info",
-        );
+      const kind = target ?? auth.defaultKind(notify);
+      if (verb === "login") {
+        const account = await auth.login(kind, undefined, notify);
+        notify(`Office: ${kind} account signed in as ${account.username}`, "info");
+      } else if (verb === "logout") {
+        auth.logout(kind);
+        notify(`Office: ${kind} account signed out`, "info");
+      } else if ((verb === "status" || verb === "") && target === undefined) {
+        const lines = ACCOUNT_KINDS.map((each) => statusLine(each, notify));
+        notify(`${lines.join("\n")}\nOffice: default account ${auth.defaultKind()}`, "info");
       } else {
         notify(USAGE, "warning");
       }

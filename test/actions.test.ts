@@ -45,7 +45,7 @@ test("outlook.list_messages: inbox, newest first, text bodies, cleaned fields, m
   assert.equal(
     text,
     [
-      "Office: outlook.list_messages",
+      "Office: outlook.list_messages (work account)",
       "id: m1",
       "subject: Hi there",
       "from: Bob <bob@example.com>",
@@ -84,7 +84,7 @@ test("outlook.send_message posts a text message and saves it", async (t) => {
     },
     saveToSentItems: true,
   });
-  assert.equal(text, "Office: outlook.send_message\nDone.");
+  assert.equal(text, "Office: outlook.send_message (work account)\nDone.");
 });
 
 test("outlook.reply_message with replyAll", async (t) => {
@@ -109,7 +109,9 @@ test("outlook.get_message shows the body, cut at 20000 characters", async (t) =>
     },
     { service: "outlook", action: "get_message", id: "m1" },
   );
-  assert.ok(text.startsWith("Office: outlook.get_message\nid: m1\nsubject: S\n\nxy"));
+  assert.ok(
+    text.startsWith("Office: outlook.get_message (work account)\nid: m1\nsubject: S\n\nxy"),
+  );
   assert.ok(text.endsWith("y\n[cut at 20000 characters]"));
 });
 
@@ -148,7 +150,10 @@ test("calendar.create_event: zones, attendees, Teams meeting, id and link", asyn
     isOnlineMeeting: true,
     onlineMeetingProvider: "teamsForBusiness",
   });
-  assert.equal(text, "Office: calendar.create_event\nDone.\nid: e1\nlink: https://outlook/e1");
+  assert.equal(
+    text,
+    "Office: calendar.create_event (work account)\nDone.\nid: e1\nlink: https://outlook/e1",
+  );
 });
 
 test("calendar.update_event needs a field; respond_event maps tentative", async (t) => {
@@ -188,7 +193,7 @@ test("teams.list_teams keeps count teams and says more exist", async (t) => {
   );
   assert.equal(
     text,
-    "Office: teams.list_teams\nid: t1\nname: One\n\nMore items exist; raise count (at most 50) or narrow the query.",
+    "Office: teams.list_teams (work account)\nid: t1\nname: One\n\nMore items exist; raise count (at most 50) or narrow the query.",
   );
 });
 
@@ -213,7 +218,7 @@ test("teams.list_chat_messages reduces HTML content to text", async (t) => {
   );
   assert.equal(
     text,
-    "Office: teams.list_chat_messages\nid: 1\nfrom: Bob\nsent: 2026-05-04T07:00:00Z\ntext: Hello\n  World",
+    "Office: teams.list_chat_messages (work account)\nid: 1\nfrom: Bob\nsent: 2026-05-04T07:00:00Z\ntext: Hello\n  World",
   );
 });
 
@@ -229,7 +234,10 @@ test("teams.send_channel_message posts text", async (t) => {
   assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), {
     body: { contentType: "text", content: "hi" },
   });
-  assert.equal(text, "Office: teams.send_channel_message\nDone.\nid: m9\nlink: https://teams/m9");
+  assert.equal(
+    text,
+    "Office: teams.send_channel_message (work account)\nDone.\nid: m9\nlink: https://teams/m9",
+  );
 });
 
 test("sharepoint.search posts a driveItem query and lists hits", async (t) => {
@@ -270,8 +278,17 @@ test("sharepoint.search posts a driveItem query and lists hits", async (t) => {
   });
   assert.equal(
     text,
-    "Office: sharepoint.search\nid: i1\nname: plan.md\ntype: file\ndriveId: d1\nurl: https://sp/plan.md\nsummary: the plan",
+    "Office: sharepoint.search (work account)\nid: i1\nname: plan.md\ntype: file\ndriveId: d1\nurl: https://sp/plan.md\nsummary: the plan",
   );
+});
+
+test("sharepoint.list_files without site or drive lists the user's OneDrive root", async (t) => {
+  const { requests } = await run(
+    t,
+    { [`GET ${GRAPH}/me/drive/root/children`]: () => json({ value: [] }) },
+    { service: "sharepoint", action: "list_files" },
+  );
+  assert.equal(requests.length, 1);
 });
 
 test("sharepoint.list_files by site and path encodes segments", async (t) => {
@@ -314,7 +331,7 @@ test("sharepoint.read_file downloads text without Authorization; binary is not s
   } as never);
   assert.equal(
     a.text,
-    "Office: sharepoint.read_file\nid: i1\nname: a.md\ntype: file\nsize: 5\nurl: https://sp/a.md\n\n  x\ny",
+    "Office: sharepoint.read_file (work account)\nid: i1\nname: a.md\ntype: file\nsize: 5\nurl: https://sp/a.md\n\n  x\ny",
   );
   assert.equal(o.requests[1]?.headers.authorization, undefined);
   const b = await call(o, {

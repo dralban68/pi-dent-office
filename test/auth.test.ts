@@ -3,6 +3,7 @@ import { readFileSync, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "node:test";
 
+import { USAGE } from "../lib/office.ts";
 import { readStore, storePath } from "../lib/store.ts";
 import {
   GRAPH,
@@ -41,14 +42,14 @@ function deviceRoutes(pollAnswers: Response[]): Record<string, Reply> {
 }
 
 const PROMPT =
-  "Office: sign in to Microsoft 365: open https://microsoft.com/devicelogin and enter the code ABCD-1234 (expires in 15 min).";
+  "Office: sign in to Microsoft 365 (work account): open https://microsoft.com/devicelogin and enter the code ABCD-1234 (expires in 15 min).";
 
 test("a stored, unexpired token is used without sign-in", async (t) => {
   const home = tempHome(t);
   signIn(home);
   const o = office(home, me);
   const { text } = await call(o, params);
-  assert.equal(text, "Office: teams.list_teams\nNo items.");
+  assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
   assert.equal(o.requests[0]?.headers.authorization, "Bearer access-1");
   assert.match(o.requests[0]?.headers["user-agent"] ?? "", /^pi-dent-office\/\d/);
 });
@@ -74,7 +75,7 @@ test("without a UI, the prompt is the tool error and polling stores the account"
   assert.equal(statSync(storePath(home)).mode & 0o777, 0o600);
   assert.equal(statSync(dirname(storePath(home))).mode & 0o777, 0o700);
   const { text } = await call(o, params);
-  assert.equal(text, "Office: teams.list_teams\nNo items.");
+  assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
 });
 
 test("with a UI, the prompt is notified and shown, and the call waits for the sign-in", async (t) => {
@@ -87,7 +88,7 @@ test("with a UI, the prompt is notified and shown, and the call waits for the si
     ]),
   );
   const { text, notices, updates } = await call(o, params, true);
-  assert.equal(text, "Office: teams.list_teams\nNo items.");
+  assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
   assert.deepEqual(notices[0], { message: PROMPT, level: "info" });
   assert.deepEqual(updates, [PROMPT]);
   assert.equal(readStore(storePath(home)).accounts[0]?.username, "unknown");
@@ -151,7 +152,7 @@ test("invalid_grant removes the account and starts a device sign-in", async (t) 
   await assert.rejects(call(o, params), { message: `${PROMPT} Then call Office again.` });
   assert.equal(refreshes, 1);
   assert.equal(readStore(storePath(home)).accounts.length, 0);
-  o.auth.logout();
+  o.auth.logout("work");
 });
 
 test("another refresh failure is the tool error, with the first line of the description", async (t) => {
@@ -178,22 +179,41 @@ test("tokens never appear in an error", async (t) => {
   await assert.rejects(call(o, params), (error: Error) => !error.message.includes("access-1"));
 });
 
-test("/office: status, logout, usage", async (t) => {
+test("/office: status lists both kinds, logout, usage", async (t) => {
   const home = tempHome(t);
   signIn(home);
   const o = office(home, {});
   const notices: string[] = [];
   const notify = (message: string) => notices.push(message);
   await o.command("", notify);
-  await o.command("logout", notify);
+  await o.command("logout work", notify);
   await o.command("status", notify);
   await o.command("bogus", notify);
+  await o.command("login school", notify);
   assert.deepEqual(notices, [
-    "Office: signed in as ada@example.com (tenant organizations, client 14d82eec-204b-4c2f-b7e8-296a70dab67e)",
-    "Office: signed out",
-    "Office: not signed in",
-    "Office: usage: /office login | logout | status",
+    "Office: work account signed in as ada@example.com (tenant organizations, client 14d82eec-204b-4c2f-b7e8-296a70dab67e)\nOffice: personal account not signed in\nOffice: default account work",
+    "Office: work account signed out",
+    "Office: work account not signed in\nOffice: personal account not signed in\nOffice: default account work",
+    USAGE,
+    USAGE,
   ]);
+});
+
+test("/office login reports the outcome once", async (t) => {
+  const home = tempHome(t);
+  const o = office(
+    home,
+    deviceRoutes([
+      json({
+        access_token: "a",
+        expires_in: 3600,
+        id_token: idToken({ preferred_username: "ada@example.com" }),
+      }),
+    ]),
+  );
+  const notices: string[] = [];
+  await o.command("login", (message) => notices.push(message));
+  assert.deepEqual(notices, [PROMPT, "Office: work account signed in as ada@example.com"]);
 });
 
 test("an unreadable store is reported once and counts as no account", async (t) => {
@@ -205,7 +225,83 @@ test("an unreadable store is reported once and counts as no account", async (t) 
   await o.command("status", (message) => notices.push(message));
   assert.deepEqual(notices, [
     `Office: ignored the unreadable token store ${storePath(home)}`,
-    "Office: not signed in",
+    "Office: work account not signed in\nOffice: personal account not signed in\nOffice: default account work",
   ]);
   assert.equal(readFileSync(storePath(home), "utf8"), "{not json");
+});
+
+test("a malformed account entry makes the store unreadable, not silently smaller", (t) => {
+  const home = tempHome(t);
+  mkdirSync(dirname(storePath(home)), { recursive: true });
+  writeFileSync(storePath(home), JSON.stringify({ version: 1, accounts: [{ clientId: 1 }] }));
+  assert.equal(readStore(storePath(home)).unreadable, true);
+});
+
+test("personal and work accounts are stored side by side; personal uses the consumers tenant", async (t) => {
+  const home = tempHome(t);
+  signIn(home);
+  const personalLogin = "https://login.microsoftonline.com/consumers/oauth2/v2.0";
+  const o = office(home, {
+    [`POST ${personalLogin}/devicecode`]: () =>
+      json({
+        device_code: "d",
+        user_code: "P-1",
+        verification_uri: "https://www.microsoft.com/link",
+        expires_in: 900,
+      }),
+    [`POST ${personalLogin}/token`]: () =>
+      json({
+        access_token: "personal-1",
+        refresh_token: "r",
+        expires_in: 3600,
+        id_token: idToken({ preferred_username: "me@outlook.com" }),
+      }),
+    ...me,
+  });
+  const notices: string[] = [];
+  await o.command("login personal", (message) => notices.push(message));
+  assert.equal(notices[1], "Office: personal account signed in as me@outlook.com");
+  assert.match(
+    new URLSearchParams(o.requests[0]?.body).get("scope") ?? "",
+    /^User\.Read Mail\.ReadWrite .*Files\.ReadWrite\.All offline_access/,
+  );
+  assert.deepEqual(
+    readStore(storePath(home))
+      .accounts.map((a) => a.tenant)
+      .toSorted(),
+    ["consumers", "organizations"],
+  );
+});
+
+test("the default account is the only signed-in kind, else work", async (t) => {
+  const home = tempHome(t);
+  signIn(home, { tenant: "consumers", accessToken: "personal-1" });
+  const o = office(home, {
+    [`GET ${GRAPH}/me/mailFolders/inbox/messages`]: () => json({ value: [] }),
+  });
+  const { text } = await call(o, { service: "outlook", action: "list_messages" });
+  assert.equal(text, "Office: outlook.list_messages (personal account)\nNo items.");
+  assert.equal(o.requests[0]?.headers.authorization, "Bearer personal-1");
+  assert.equal(o.auth.defaultKind(), "personal");
+});
+
+test("personal accounts are refused Teams and SharePoint sites and search before sign-in", async (t) => {
+  const home = tempHome(t);
+  const o = office(home, {});
+  for (const [service, action] of [
+    ["teams", "list_chats"],
+    ["sharepoint", "search"],
+    ["sharepoint", "list_sites"],
+  ]) {
+    await assert.rejects(call(o, { service, action, account: "personal", query: "q" } as never), {
+      message: `Office: ${service}.${action} is not available for personal accounts`,
+    });
+  }
+  await assert.rejects(
+    call(o, { service: "outlook", action: "list_messages", account: "school" } as never),
+    {
+      message: "Office: account must be one of work, personal",
+    },
+  );
+  assert.equal(o.requests.length, 0);
 });

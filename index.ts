@@ -15,10 +15,10 @@ export default function piDentOffice(pi: ExtensionAPI): void {
   pi.registerTool(office.tool);
 
   pi.registerCommand("office", {
-    description: "Microsoft 365 sign-in: /office login | logout | status",
+    description: "Microsoft 365 sign-in: /office login|logout [work|personal], /office status",
     getArgumentCompletions: (prefix) =>
-      ["login", "logout", "status"]
-        .filter((value) => value.startsWith(prefix.trim()))
+      ["login work", "login personal", "logout work", "logout personal", "status"]
+        .filter((value) => value.startsWith(prefix.trimStart()))
         .map((value) => ({ value, label: value })),
     handler: (args, ctx) =>
       office.command(args, (message, level) => {

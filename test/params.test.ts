@@ -28,10 +28,7 @@ test("the first missing required parameter is named", () => {
     { service: "outlook", action: "get_message", id: "  " },
     "Office: outlook.get_message requires id",
   );
-  fails(
-    { service: "sharepoint", action: "list_files" },
-    "Office: sharepoint.list_files requires siteId or driveId",
-  );
+  fails({ service: "sharepoint", action: "read_file" }, "Office: sharepoint.read_file requires id");
   fails(
     { service: "sharepoint", action: "upload_file", driveId: "d", path: "a.txt" },
     "Office: sharepoint.upload_file requires content",

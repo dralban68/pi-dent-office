@@ -25,10 +25,11 @@ export function checkUpload(input: Input): void {
   }
 }
 
+/** specs/office.md#sharepoint: `driveId`, else the site's drive, else the user's OneDrive. */
 function drive(input: Input): string {
-  return input.driveId === undefined
-    ? `/sites/${seg(input.siteId ?? "")}/drive`
-    : `/drives/${seg(input.driveId)}`;
+  if (input.driveId !== undefined) return `/drives/${seg(input.driveId)}`;
+  if (input.siteId !== undefined) return `/sites/${seg(input.siteId)}/drive`;
+  return "/me/drive";
 }
 
 function driveItem(source: Record<string, unknown>): Item {
@@ -62,7 +63,7 @@ function hits(body: Record<string, unknown>): { hits: Record<string, unknown>[];
 async function readFile(input: Input, graph: Graph): Promise<ActionOutput> {
   const meta = await graph.call({
     method: "GET",
-    path: `/drives/${seg(input.driveId ?? "")}/items/${seg(input.id ?? "")}`,
+    path: `${drive(input)}/items/${seg(input.id ?? "")}`,
   });
   const item = driveItem(meta);
   const url = meta["@microsoft.graph.downloadUrl"];

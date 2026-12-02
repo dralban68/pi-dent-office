@@ -50,7 +50,8 @@ export function readStore(path: string): StoreRead {
     if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.accounts)) {
       return { accounts: [], unreadable: true };
     }
-    return { accounts: data.accounts.filter((item) => isAccount(item)), unreadable: false };
+    const accounts = data.accounts.filter((item) => isAccount(item));
+    return { accounts, unreadable: accounts.length !== data.accounts.length };
   } catch {
     // specs/office.md#token-store: an unparsable file holds no account; the caller reports it.
     return { accounts: [], unreadable: true };

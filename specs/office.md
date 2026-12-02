@@ -16,8 +16,11 @@ whether the session has a UI (`hasUI`) and gives `notify`, which shows a message
 `details` (structured data). An error thrown by `execute` reaches the model as a tool error
 carrying the error's message. The host fires `session_start` when a session starts.
 
-A service is one of `outlook`, `calendar`, `teams` and `sharepoint`. An account is the stored
-sign-in of one user for one client ID and tenant ([token store](#token-store)).
+A service is one of `outlook`, `calendar`, `teams` and `sharepoint` (which also covers OneDrive).
+An account kind is `work` (a work or school account) or `personal` (a personal Microsoft account,
+such as Outlook.com); each has its own client ID, tenant and scopes
+([configuration](#configuration)). An account is the stored sign-in of one user for one client ID
+and tenant ([token store](#token-store)).
 
 ## 2. Tool {#tool}
 
@@ -28,6 +31,7 @@ The extension MUST register exactly one tool, with `name` `Office` and `label` `
 | Parameter   | Type             | Meaning                                                                        |
 | ----------- | ---------------- | ------------------------------------------------------------------------------ |
 | `service`   | string           | A service                                                                      |
+| `account`   | string           | An account kind; default per [account choice](#account-choice)                 |
 | `action`    | string           | An action of [actions](#actions)                                               |
 | `id`        | string           | The id of a message, event or drive item                                       |
 | `query`     | string           | Search text                                                                    |
@@ -54,7 +58,7 @@ The extension MUST register exactly one tool, with `name` `Office` and `label` `
 | `content`   | string           | The text of a file to upload                                                   |
 
 `service` and `action` are required; every other parameter is optional. The schema MUST declare
-`service`, `action` and `response` as string enumerations of the values above and
+`service`, `action`, `account` and `response` as string enumerations of the values above and
 [actions](#actions), and `count` as an integer with `minimum: 1` and `maximum: 50`.
 
 ### 2.2 Validation {#validation}
@@ -65,20 +69,30 @@ check is the tool error:
 1. `service` is a service, else `Office: service must be one of outlook, calendar, teams, sharepoint`.
 2. `action` is an action of `service`, else `Office: <service> has no action <action>; use one of <actions>`,
    where `<actions>` lists the service's actions in the order of [actions](#actions), joined by `, `.
-3. Each parameter the action requires is present and, for a string, not empty after trimming,
+3. `account`, when present, is an account kind, else `Office: account must be one of work, personal`.
+4. Each parameter the action requires is present and, for a string, not empty after trimming,
    else `Office: <service>.<action> requires <parameter>`, naming the first missing one in the
    order of the action's row. An array parameter that is required is present when it has at least
    one element.
-4. `count` is an integer from 1 to 50, else `Office: count must be an integer from 1 to 50`.
-5. `start` and `end`, when present, parse as date-times [ISO 8601], else
+5. `count` is an integer from 1 to 50, else `Office: count must be an integer from 1 to 50`.
+6. `start` and `end`, when present, parse as date-times [ISO 8601], else
    `Office: <parameter> must be an ISO 8601 date-time`; when both are present and both carry an
    offset or `Z`, `end` is after `start`, else `Office: end must be after start`.
-6. `response`, when the action uses it, is `accept`, `decline` or `tentative`, else
+7. `response`, when the action uses it, is `accept`, `decline` or `tentative`, else
    `Office: response must be one of accept, decline, tentative`.
 
 String parameters are trimmed before use. Parameters an action does not use are ignored.
 
-### 2.3 Test seam {#test-seam}
+### 2.3 Account choice {#account-choice}
+
+The account kind of a call is `account`; without it, `office.defaultAccount`
+([configuration](#configuration)); without that, `personal` when only the personal kind has a
+stored account, else `work`. With the `personal` kind, every `teams` action and `sharepoint.search`
+and `sharepoint.list_sites` are the tool error
+`Office: <service>.<action> is not available for personal accounts`, checked after
+[validation](#validation) and before sign-in.
+
+### 2.4 Test seam {#test-seam}
 
 The library MUST provide a factory that builds the tool and the command from these options:
 
@@ -154,17 +168,16 @@ Messages are sent with `contentType` `text`. `list_teams` and `list_channels` se
 
 ### 3.4 SharePoint {#sharepoint}
 
-| Action        | Requires                                 | Uses             | Request                                                            |
-| ------------- | ---------------------------------------- | ---------------- | ------------------------------------------------------------------ |
-| `search`      | `query`                                  | `count`          | `POST /search/query` for entity type `driveItem`                   |
-| `list_sites`  |                                          | `query`, `count` | `GET /sites?search={query}`; `query` defaults to `*`               |
-| `list_files`  | `siteId` or `driveId`                    | `path`, `count`  | `GET /drives/{driveId}/root/children`, or `root:/{path}:/children` |
-| `read_file`   | `driveId`, `id`                          |                  | `GET /drives/{driveId}/items/{id}`, then its download URL          |
-| `upload_file` | `siteId` or `driveId`, `path`, `content` |                  | `PUT /drives/{driveId}/root:/{path}:/content`                      |
+`{drive}` is `/drives/{driveId}` when `driveId` is given, else `/sites/{siteId}/drive` when `siteId`
+is given, else `/me/drive` (the user's OneDrive).
 
-With `siteId` and no `driveId`, the drive is `/sites/{siteId}/drive` in place of
-`/drives/{driveId}`; `driveId` wins when both are given. For "`siteId` or `driveId`", the
-missing-parameter error names `siteId or driveId`.
+| Action        | Requires          | Uses                                 | Request                                                          |
+| ------------- | ----------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| `search`      | `query`           | `count`                              | `POST /search/query` for entity type `driveItem`                 |
+| `list_sites`  |                   | `query`, `count`                     | `GET /sites?search={query}`; `query` defaults to `*`             |
+| `list_files`  |                   | `driveId`, `siteId`, `path`, `count` | `GET {drive}/root/children`, or `{drive}/root:/{path}:/children` |
+| `read_file`   | `id`              | `driveId`, `siteId`                  | `GET {drive}/items/{id}`, then its download URL                  |
+| `upload_file` | `path`, `content` | `driveId`, `siteId`                  | `PUT {drive}/root:/{path}:/content`                              |
 
 `read_file` MUST fetch the item's `@microsoft.graph.downloadUrl` without the `Authorization`
 header. It returns the content as text only when the item's size is at most 1048576 bytes and the
@@ -197,8 +210,8 @@ No tool result, error, notification or update MUST contain an access token or a 
 
 ### 5.1 Tokens {#tokens}
 
-Before the first request of a call the tool gets an access token for the configured client ID and
-tenant ([configuration](#configuration)):
+Before the first request of a call the tool gets an access token for the client ID and tenant of
+the call's account kind ([account choice](#account-choice), [configuration](#configuration)):
 
 1. A stored access token that expires more than 60 s after `now` is used.
 2. Otherwise, a stored refresh token is redeemed at
@@ -218,10 +231,10 @@ after each `slow_down`, until it gets tokens, receives an error other than `auth
 or `slow_down`, or `expires_in` seconds have passed. The sign-in prompt is
 
 ```text
-Office: sign in to Microsoft 365: open <verification_uri> and enter the code <user_code> (expires in <m> min).
+Office: sign in to Microsoft 365 (<kind> account): open <verification_uri> and enter the code <user_code> (expires in <m> min).
 ```
 
-where `<m>` is `expires_in` divided by 60, rounded up. At most one device sign-in MUST run per
+where `<kind>` is the account kind and `<m>` is `expires_in` divided by 60, rounded up. At most one device sign-in MUST run per
 client ID and tenant; a call that needs one while one runs joins it. Polling MUST continue when the
 call that started it ends, and MUST stop when it ends or at `/office logout`.
 
@@ -243,15 +256,16 @@ the account's `preferred_username` from the ID token's payload, or, when absent,
 The token store is the file `<home>/.pi/pi-dent/office/tokens.json`: a JSON object
 `{ "version": 1, "accounts": [...] }`, one account per client ID and tenant, each with the fields
 `clientId`, `tenant`, `username`, `accessToken`, `refreshToken` and `expiresAt` (ms since the Unix
-epoch). The extension MUST create the directory with mode `0700` and write the file with mode
-`0600`, through a temporary file in the same directory renamed over it. A file that is missing,
-unparsable or has another `version` counts as holding no account; when it exists but cannot be
+epoch). Accounts of both kinds are kept side by side. The extension MUST create the directory with mode `0700` and write the file with mode
+`0600`, through a temporary file in the same directory renamed over it. A file that is missing counts as holding no account; one that is unparsable, has another
+`version` or holds an account without every field above with its type counts as unreadable and
+holding no account; when it exists but cannot be
 used, the next write replaces it and the tool's first `notify` (with a UI) says
 `Office: ignored the unreadable token store <path>`.
 
 ## 6. Tool result {#result}
 
-The result text starts with the line `Office: <service>.<action>`, then the action's output:
+The result text starts with the line `Office: <service>.<action> (<kind> account)`, then the action's output:
 
 - A list: one block per item, separated by a blank line, in the order Graph returned them, each
   field on its own line as `<field>: <value>`, fields with no value left out. When Graph's response
@@ -269,21 +283,24 @@ collapsed. Chat and channel messages show their content as the field `text`, cle
 appended. The fields shown per item kind are the implementation's choice; each item MUST show
 its `id`.
 
-`details` holds `service`, `action`, `items` (the listed or single item's fields as an array of
+`details` holds `account` (the kind), `service`, `action`, `items` (the listed or single item's fields as an array of
 objects) and `more` (whether the more-items line was shown).
 
 ## 7. Command {#command}
 
-The extension MUST register the command `office`. Its argument, trimmed, selects:
+The extension MUST register the command `office`. Its argument is split at white space into a verb
+and an optional account kind `<kind>`, which defaults per [account choice](#account-choice):
 
-| Argument          | Effect                                                                                                                 |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `login`           | Gets a token as in [tokens](#tokens), showing the prompt through `notify`; ends with `Office: signed in as <username>` |
-| `logout`          | Stops a running device sign-in, removes the account; `Office: signed out`                                              |
-| `status` or empty | `Office: signed in as <username> (tenant <tenant>, client <clientId>)` or `Office: not signed in`                      |
-| anything else     | `Office: usage: /office login \| logout \| status` at level `warning`                                                  |
+| Argument          | Effect                                                                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `login [<kind>]`  | Gets a token as in [tokens](#tokens), showing the prompt through `notify`; ends with `Office: <kind> account signed in as <username>` |
+| `logout [<kind>]` | Stops the kind's running device sign-in and removes its account; `Office: <kind> account signed out`                                  |
+| `status` or empty | One notification: a status line per kind, `work` first, then `Office: default account <kind>`                                         |
+| anything else     | `Office: usage: /office login [work\|personal] \| logout [work\|personal] \| status` at level `warning`                               |
 
-Every outcome is shown through `notify`; failures at level `error` with the tool's error text.
+A status line is `Office: <kind> account signed in as <username> (tenant <tenant>, client <clientId>)`
+or `Office: <kind> account not signed in`; lines are joined by line feeds. Each outcome is shown once
+through `notify`; failures at level `error` with the tool's error text.
 
 ## 8. Configuration {#configuration}
 
@@ -291,21 +308,27 @@ The extension reads the root key `office` of pi-dent's `pi-dent.conf`, global an
 as pi-dent-agent `specs/config-file.md` specifies, once per extension instance at its
 first `session_start` or first call.
 
-| Key               | Type             | Default                                                                 |
-| ----------------- | ---------------- | ----------------------------------------------------------------------- |
-| `office.clientId` | UUID string      | `PI_DENT_OFFICE_CLIENT_ID`, else `14d82eec-204b-4c2f-b7e8-296a70dab67e` |
-| `office.tenant`   | string           | `PI_DENT_OFFICE_TENANT`, else `organizations`                           |
-| `office.scopes`   | array of strings | the default scopes below                                                |
+| Key                     | Type                 | Default                                                                 |
+| ----------------------- | -------------------- | ----------------------------------------------------------------------- |
+| `office.clientId`       | UUID string          | `PI_DENT_OFFICE_CLIENT_ID`, else `14d82eec-204b-4c2f-b7e8-296a70dab67e` |
+| `office.tenant`         | string               | `PI_DENT_OFFICE_TENANT`, else `organizations`                           |
+| `office.scopes`         | array of strings     | the default work scopes below                                           |
+| `office.personalScopes` | array of strings     | the default personal scopes below                                       |
+| `office.defaultAccount` | `work` or `personal` | `PI_DENT_OFFICE_ACCOUNT`, else none                                     |
 
-Default scopes: `User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`,
-`Chat.ReadWrite`, `ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`,
-`Files.ReadWrite.All`, `Sites.ReadWrite.All`. The scopes sent are the configured ones plus
-`offline_access` and `openid` and `profile`, each once. A tenant is `common`, `organizations`,
+Both kinds use `office.clientId`. The `work` kind uses `office.tenant` and `office.scopes`; the
+`personal` kind uses the tenant `consumers` and `office.personalScopes`. Default work scopes:
+`User.Read`, `Mail.ReadWrite`, `Mail.Send`, `Calendars.ReadWrite`, `Chat.ReadWrite`,
+`ChannelMessage.Send`, `Team.ReadBasic.All`, `Channel.ReadBasic.All`, `Files.ReadWrite.All`,
+`Sites.ReadWrite.All`. Default personal scopes: `User.Read`, `Mail.ReadWrite`, `Mail.Send`,
+`Calendars.ReadWrite`, `Files.ReadWrite.All`. The scopes sent are a kind's scopes plus
+`offline_access`, `openid` and `profile`, each once. A tenant is `common`, `organizations`,
 `consumers`, a UUID, or a domain name. A value of the wrong type or form, and an unknown key, is a
-diagnostic `pi-dent-office: <source>: <message>`, where `<source>` is the file that set it, shown through `notify` at level `warning` at
-`session_start` with a UI, and the setting falls back to its default. An environment variable of the wrong form is the
-diagnostic `pi-dent-office: <variable> must be …` and falls back the same way; a configuration key
-wins over its environment variable.
+diagnostic `pi-dent-office: <source>: <message>`, where `<source>` is the file that set it, shown
+through `notify` at level `warning` at `session_start` with a UI, and the setting falls back to its
+default. An environment variable of the wrong form is the diagnostic
+`pi-dent-office: <variable> must be …` and falls back the same way; a configuration key wins over
+its environment variable.
 
 > Note (non-normative): the default client ID is Microsoft's public "Microsoft Graph Command Line
 > Tools" app, so sign-in needs no app registration; `ChannelMessage.Read.All`, needed by

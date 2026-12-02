@@ -1,5 +1,6 @@
 /** Parameters and their validation (specs/office.md#registration, specs/office.md#validation). */
 
+import { isAccountKind, type AccountKind } from "./config.ts";
 import { OfficeError } from "./http.ts";
 
 export const SERVICES = ["outlook", "calendar", "teams", "sharepoint"] as const;
@@ -50,13 +51,20 @@ const REQUIRES: Readonly<Record<string, readonly Requirement[]>> = {
   "teams.list_chat_messages": ["chatId"],
   "teams.send_chat_message": ["chatId", "body"],
   "sharepoint.search": ["query"],
-  "sharepoint.list_files": [["siteId", "driveId"]],
-  "sharepoint.read_file": ["driveId", "id"],
-  "sharepoint.upload_file": [["siteId", "driveId"], "path", "content"],
+  "sharepoint.read_file": ["id"],
+  "sharepoint.upload_file": ["path", "content"],
 };
+
+/** specs/office.md#account-choice: what a personal Microsoft account cannot do. */
+const WORK_ONLY = new Set(["teams.*", "sharepoint.search", "sharepoint.list_sites"]);
+
+export function workOnly(service: string, action: string): boolean {
+  return WORK_ONLY.has(`${service}.*`) || WORK_ONLY.has(`${service}.${action}`);
+}
 
 export interface OfficeParams {
   readonly service: string;
+  readonly account?: string | undefined;
   readonly action: string;
   readonly id?: string | undefined;
   readonly query?: string | undefined;
@@ -111,6 +119,7 @@ export type Input = Readonly<Partial<Record<StringKey, string>>> &
   Readonly<Partial<Record<ArrayKey, readonly string[]>>> & {
     readonly service: Service;
     readonly action: string;
+    readonly account?: AccountKind;
     readonly count: number;
     readonly replyAll: boolean;
     readonly online: boolean;
@@ -149,6 +158,10 @@ export function validate(params: OfficeParams): Input {
     throw new OfficeError(
       `Office: ${service} has no action ${action}; use one of ${actions.join(", ")}`,
     );
+  }
+  const account = trimmed(params.account);
+  if (account !== undefined && !isAccountKind(account)) {
+    throw new OfficeError("Office: account must be one of work, personal");
   }
   const strings: Partial<Record<StringKey, string>> = {};
   for (const key of STRING_KEYS) {
@@ -206,6 +219,7 @@ export function validate(params: OfficeParams): Input {
     ...arrays,
     service,
     action,
+    ...(account === undefined ? {} : { account }),
     count,
     replyAll: params.replyAll === true,
     online: params.online === true,

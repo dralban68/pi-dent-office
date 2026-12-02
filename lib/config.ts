@@ -13,7 +13,13 @@ import { join } from "node:path";
 import { parseTree, type Node, type ParseError } from "jsonc-parser";
 
 const ROOT_KEY = "office";
-const ROOT_KEYS: readonly string[] = ["clientId", "tenant", "scopes"];
+const ROOT_KEYS: readonly string[] = [
+  "clientId",
+  "tenant",
+  "scopes",
+  "personalScopes",
+  "defaultAccount",
+];
 
 export type Environment = Readonly<Record<string, string | undefined>>;
 
@@ -24,6 +30,11 @@ export interface ConfigLayer {
 
 export const DEFAULT_CLIENT_ID = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
 export const DEFAULT_TENANT = "organizations";
+export const PERSONAL_TENANT = "consumers";
+export const ACCOUNT_KINDS = ["work", "personal"] as const;
+export type AccountKind = (typeof ACCOUNT_KINDS)[number];
+
+/** The scopes of a work or school account. */
 export const DEFAULT_SCOPES: readonly string[] = [
   "User.Read",
   "Mail.ReadWrite",
@@ -36,15 +47,35 @@ export const DEFAULT_SCOPES: readonly string[] = [
   "Files.ReadWrite.All",
   "Sites.ReadWrite.All",
 ];
+/** The scopes of a personal Microsoft account, which has no Teams or SharePoint. */
+export const DEFAULT_PERSONAL_SCOPES: readonly string[] = [
+  "User.Read",
+  "Mail.ReadWrite",
+  "Mail.Send",
+  "Calendars.ReadWrite",
+  "Files.ReadWrite.All",
+];
 const ALWAYS_SCOPES = ["offline_access", "openid", "profile"];
 
-export interface OfficeConfig {
+/** How one account kind signs in. */
+export interface Profile {
+  readonly kind: AccountKind;
   readonly clientId: string;
   readonly tenant: string;
   /** The scopes sent, `offline_access`, `openid` and `profile` included, each once. */
   readonly scopes: readonly string[];
+}
+
+export interface OfficeConfig {
+  readonly work: Profile;
+  readonly personal: Profile;
+  readonly defaultAccount?: AccountKind;
   /** Each is reported as `pi-dent-office: <message>`. */
   readonly diagnostics: readonly string[];
+}
+
+export function isAccountKind(value: unknown): value is AccountKind {
+  return ACCOUNT_KINDS.some((kind) => kind === value);
 }
 
 export interface ConfigDependencies {
@@ -201,6 +232,14 @@ function withAlways(scopes: readonly string[]): string[] {
   return [...new Set([...scopes, ...ALWAYS_SCOPES])];
 }
 
+function scopeList(value: unknown): string[] | undefined {
+  const items = Array.isArray(value) ? value.map((item) => nonEmpty(item)) : [];
+  const valid = items.filter((item): item is string => item !== undefined && !/\s/.test(item));
+  return items.length > 0 && valid.length === items.length ? withAlways(valid) : undefined;
+}
+
+const TENANT_FORMS = "common, organizations, consumers, a UUID or a domain";
+
 /** The configuration from the parsed layers and the environment (specs/office.md#configuration). */
 export function resolveConfig(
   layers: { readonly global?: ConfigLayer | undefined; readonly project?: ConfigLayer | undefined },
@@ -212,64 +251,74 @@ export function resolveConfig(
   const ownerOf = (...path: string[]): string =>
     [...ordered].toReversed().find((layer) => declares(layer.root, [ROOT_KEY, ...path]))?.path ??
     "";
-  const envClient = nonEmpty(env.PI_DENT_OFFICE_CLIENT_ID);
-  const envTenant = nonEmpty(env.PI_DENT_OFFICE_TENANT);
   const diagnostics: string[] = [];
   let clientId = DEFAULT_CLIENT_ID;
   let tenant = DEFAULT_TENANT;
-  if (envClient !== undefined) {
-    if (isUuid(envClient)) clientId = envClient;
-    else diagnostics.push("PI_DENT_OFFICE_CLIENT_ID must be a UUID");
-  }
-  if (envTenant !== undefined) {
-    if (isTenant(envTenant)) tenant = envTenant;
-    else
-      diagnostics.push(
-        "PI_DENT_OFFICE_TENANT must be common, organizations, consumers, a UUID or a domain",
-      );
-  }
+  let scopes = withAlways(DEFAULT_SCOPES);
+  let personalScopes = withAlways(DEFAULT_PERSONAL_SCOPES);
+  let defaultAccount: AccountKind | undefined;
+  const fromEnv = (
+    name: string,
+    valid: (value: string) => boolean,
+    message: string,
+  ): string | undefined => {
+    const value = nonEmpty(env[name]);
+    if (value !== undefined && !valid(value)) diagnostics.push(`${name} must be ${message}`);
+    return value !== undefined && valid(value) ? value : undefined;
+  };
+  clientId = fromEnv("PI_DENT_OFFICE_CLIENT_ID", isUuid, "a UUID") ?? clientId;
+  tenant = fromEnv("PI_DENT_OFFICE_TENANT", isTenant, TENANT_FORMS) ?? tenant;
+  const envAccount = fromEnv("PI_DENT_OFFICE_ACCOUNT", isAccountKind, "work or personal");
+  if (isAccountKind(envAccount)) defaultAccount = envAccount;
+
   let merged: unknown;
   for (const layer of ordered) {
     if (declares(layer.root, [ROOT_KEY])) merged = mergeValues(merged, layer.root[ROOT_KEY]);
   }
-  const base = { clientId, tenant, scopes: withAlways(DEFAULT_SCOPES) };
-  if (merged === undefined) return { ...base, diagnostics };
-  if (!isRecord(merged)) {
-    return { ...base, diagnostics: [...diagnostics, `${ownerOf()}: office must be an object`] };
+  const settings = isRecord(merged) ? merged : {};
+  if (merged !== undefined && !isRecord(merged)) {
+    diagnostics.push(`${ownerOf()}: office must be an object`);
   }
-  const settings = merged;
   const report = (key: string, message: string): void => {
-    diagnostics.push(`${ownerOf(key)}: ${message}`);
+    diagnostics.push(`${ownerOf(key)}: office.${key} must be ${message}`);
   };
   if (Object.hasOwn(settings, "clientId")) {
     const value = nonEmpty(settings.clientId);
     if (value !== undefined && isUuid(value)) clientId = value;
-    else report("clientId", "office.clientId must be a UUID");
+    else report("clientId", "a UUID");
   }
   if (Object.hasOwn(settings, "tenant")) {
     const value = nonEmpty(settings.tenant);
     if (value !== undefined && isTenant(value)) tenant = value;
-    else {
-      report(
-        "tenant",
-        "office.tenant must be common, organizations, consumers, a UUID or a domain",
-      );
-    }
+    else report("tenant", TENANT_FORMS);
   }
-  let scopes = base.scopes;
   if (Object.hasOwn(settings, "scopes")) {
-    const value = settings.scopes;
-    const items = Array.isArray(value) ? value.map((item) => nonEmpty(item)) : [];
-    const valid = items.filter((item): item is string => item !== undefined && !/\s/.test(item));
-    if (items.length > 0 && valid.length === items.length) scopes = withAlways(valid);
-    else report("scopes", "office.scopes must be a non-empty array of scope names");
+    const value = scopeList(settings.scopes);
+    if (value === undefined) report("scopes", "a non-empty array of scope names");
+    else scopes = value;
+  }
+  if (Object.hasOwn(settings, "personalScopes")) {
+    const value = scopeList(settings.personalScopes);
+    if (value === undefined) report("personalScopes", "a non-empty array of scope names");
+    else personalScopes = value;
+  }
+  if (Object.hasOwn(settings, "defaultAccount")) {
+    const value = nonEmpty(settings.defaultAccount);
+    if (isAccountKind(value)) defaultAccount = value;
+    else report("defaultAccount", "work or personal");
   }
   for (const layer of ordered) {
     const owned = unknownKeys(settings, ROOT_KEYS).filter((key) => ownerOf(key) === layer.path);
-    if (owned.length > 0)
+    if (owned.length > 0) {
       diagnostics.push(`${layer.path}: office has unknown keys ${owned.join(", ")}`);
+    }
   }
-  return { clientId, tenant, scopes, diagnostics };
+  return {
+    work: { kind: "work", clientId, tenant, scopes },
+    personal: { kind: "personal", clientId, tenant: PERSONAL_TENANT, scopes: personalScopes },
+    ...(defaultAccount === undefined ? {} : { defaultAccount }),
+    diagnostics,
+  };
 }
 
 /** Both layers read, parsed and resolved; called once per extension instance. */
