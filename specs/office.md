@@ -75,14 +75,14 @@ check is the tool error:
    naming the first missing one in the order of the action's row. A string is present when it is
    not empty after trimming (`content`: when it is not empty), an array when one of its elements is
    such a string, a boolean or number when it is given.
-5. No parameter naming a path segment (`id`, `folder`, `teamId`, `channelId`, `chatId`, `siteId`,
-   `driveId`) is `.` or `..`, else `Office: <parameter> must not be . or ..`; no `/`-separated
+5. No used parameter naming a path segment (`id`, `folder`, `teamId`, `channelId`, `chatId`,
+   `siteId`, `driveId`) is `.` or `..`, else `Office: <parameter> must not be . or ..`; no `/`-separated
    segment of `path` is `.` or `..`, else `Office: path must not contain . or .. segments`; for
    `upload_file`, `path` has a non-empty segment, else `Office: path must name a file`.
 6. `count`, when the action uses it, is an integer from 1 to 50, else
    `Office: count must be an integer from 1 to 50`.
 7. `start` and `end`, when the action uses them, are date-times [ISO 8601] of the form
-   `YYYY-MM-DDThh:mm[:ss[.fff]][Z|±hh:mm]` naming an existing date and time, else
+   `YYYY-MM-DDThh:mm[:ss[.fff]][Z|±hh:mm]` naming an existing date and time, with an offset of at most `23:59` hours and minutes, else
    `Office: <parameter> must be an ISO 8601 date-time`; when both are present and both carry an
    offset or `Z`, `end` is after `start`, else `Office: end must be after start`.
 8. `response`, when the action uses it, is `accept`, `decline` or `tentative`, else
@@ -114,8 +114,12 @@ A write is `send_message`, `reply_message`, `create_event`, `update_event`, `del
 - With a UI, the tool MUST ask through the host's confirm dialog, titled `Office: confirm write`,
   with a message of the line `<service>.<action> (<kind> account)` followed by one line
   `<parameter>: <value>` per used, given parameter in the order of the
-  [registration](#registration) table (arrays joined by `, `, each value cut at 200 UTF-16 code units
-  with `…`). A refusal is the tool error `Office: <service>.<action> was not confirmed by the user`.
+  [registration](#registration) table. A value is shown as one line: arrays joined by `, `,
+  invisible characters (as in [tool result](#result)) removed, each line feed shown as `⏎`, then cut
+  at 200 UTF-16 code units with `…` (one unit less when the cut would split a surrogate pair). The
+  dialog MUST be closed when the call's signal is aborted, and an aborted signal during or after
+  the dialog is `Office: cancelled`. A refusal is the tool error
+  `Office: <service>.<action> was not confirmed by the user`.
 - Without a UI, the tool error is `Office: <service>.<action> needs confirmation, but there is no UI`.
 
 With `office.confirmWrites` `false`, writes run without asking.
@@ -207,7 +211,8 @@ is given, else `/me/drive` (the user's OneDrive).
 `read_file` MUST fetch the item's `@microsoft.graph.downloadUrl` without the `Authorization`
 header. It returns the content as text only when the item's size is at most 1048576 bytes and the
 content decodes as UTF-8 [RFC 3629] without a NUL character; otherwise the result holds the item's
-metadata and the line `Not shown: <reason>; open <webUrl>`, where `<reason>` is
+metadata and the line `Not shown: <reason>; open <webUrl>` (`Not shown: <reason>.` when the item
+has no `webUrl`), where `<reason>` is
 `larger than 1048576 bytes` or `not a text file`; the download MUST be abandoned once more than
 1048576 bytes arrived. `upload_file` MUST send `content` untrimmed as UTF-8 and
 MUST refuse, before sign-in, with the tool error `Office: content exceeds 4194304 bytes`, content
@@ -227,7 +232,8 @@ end with ` (check the account's permissions and office.scopes)`; on 429 or 503 w
 `Retry-After` header of whole seconds, with ` (retry after <n> s)`. A timeout is
 `Office: <service>.<action> failed: timed out after 30 s`, a cut body
 `Office: <service>.<action> failed: response exceeds 4194304 bytes`, any other network failure
-`Office: <service>.<action> failed: network error: <message>`. An aborted signal is the tool error
+`Office: <service>.<action> failed: network error: <message>`, a 2xx body that is not JSON
+`Office: <service>.<action> failed: unparsable response: the body is not JSON`. An aborted signal is the tool error
 `Office: cancelled`. The tool MUST NOT retry a request.
 
 A tool result, error, notification, update or log line MUST NOT contain an access token or a
@@ -274,8 +280,9 @@ When a call needs a device sign-in:
   previous device sign-in of the kind failed without a caller, the error is that failure's text, a
   line feed, then this.
 
-A failed request while polling (a timeout, a network error, a 5xx status, or a body that is not
-JSON) does not end the device sign-in: polling goes on at the current interval until `expires_in`
+A failed request while polling (a timeout, a network error, any 5xx status with or without an
+`error` string, an `error` of `temporarily_unavailable`, or a body that is not JSON) does not end
+the device sign-in: polling goes on at the current interval until `expires_in`
 passes. A device sign-in that ends without tokens is the tool error of every call waiting on it,
 per [sign-in errors](#sign-in-errors). A device sign-in stopped by `/office logout` ends with
 `Office: sign-in failed: stopped by /office logout`. Its tokens are stored with the account's
@@ -285,24 +292,33 @@ per [sign-in errors](#sign-in-errors). A device sign-in stopped by `/office logo
 is 900 and `interval` 5. A call that joins a running device sign-in shows the prompt with `<m>`
 computed from the time left, rounded up.
 
-A device sign-in has no caller when it was started by a call without a UI that has returned. With
-a UI, its starter's `notify` shows its outcome: `Office: <kind> account signed in as <username>`
-at level `info`, or its error at level `error`; without a UI, its outcome is the next call's: a
-failure is that call's tool error, followed by a new sign-in.
+A device sign-in has no caller when its starter has stopped waiting: a call without a UI that has
+returned, or a call with a UI whose signal was aborted. When the starter had a UI, the starter's
+`notify` shows the outcome: `Office: <kind> account signed in as <username>` at level `info`, or the
+error at level `error`. When the starter had no UI and the sign-in failed, the failure goes to the
+next call needing a sign-in of that kind: without a UI, as the tool error of the bullet above; with
+a UI, through `notify` at level `error`, after which the call starts a new sign-in. A device
+sign-in whose prompt no call has shown (every caller stopped before the code request returned)
+MUST be stopped as soon as the code request returns, with no outcome reported.
+
+A call whose signal is already aborted MUST NOT start a refresh or a device sign-in; it ends with
+`Office: cancelled`. A refresh or code request still running when its caller stops waiting MUST NOT
+leave a rejected promise unhandled. `/office logout` MUST also stop a running refresh of the kind;
+the refreshed tokens are then not stored.
 
 ### 5.3 Sign-in errors {#sign-in-errors}
 
 Every sign-in failure is a tool error starting `Office: sign-in failed: `, followed by:
 
-| Failure                                                                   | Text                                                                                                                         |
-| ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| An answer of the code or token endpoint with an `error` string            | `<error>`, then `: <first line of error_description>` when that is a non-empty string, cut at 300 UTF-16 code units with `…` |
-| Any other status outside 200–299                                          | `HTTP <status>`                                                                                                              |
-| A code answer without `device_code`, `user_code` or `verification_uri`    | `the code response is incomplete`                                                                                            |
-| A token answer without `access_token`                                     | `no access token`                                                                                                            |
-| `expires_in` passed                                                       | `the code expired`                                                                                                           |
-| Timeout, network error or a body that is not JSON (code request, refresh) | the reason text of [requests and failures](#requests)                                                                        |
-| The token store cannot be written                                         | `cannot write the token store: <code>`, where `<code>` is the file system error code                                         |
+| Failure                                                                   | Text                                                                                                                                                           |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An answer of the code or token endpoint with an `error` string            | `<error>` with invisible characters removed, then `: <first line of error_description>` when that is a non-empty string, cut at 300 UTF-16 code units with `…` |
+| Any other status outside 200–299                                          | `HTTP <status>`                                                                                                                                                |
+| A code answer without `device_code`, `user_code` or `verification_uri`    | `the code response is incomplete`                                                                                                                              |
+| A token answer without `access_token`                                     | `no access token`                                                                                                                                              |
+| `expires_in` passed                                                       | `the code expired`                                                                                                                                             |
+| Timeout, network error or a body that is not JSON (code request, refresh) | the reason text of [requests and failures](#requests)                                                                                                          |
+| The token store cannot be written                                         | `cannot write the token store: <code>`, where `<code>` is the file system error code                                                                           |
 
 ### 5.4 Token store {#token-store}
 
@@ -311,9 +327,10 @@ The token store is the file `<home>/.pi/pi-dent/office/tokens.json`: a JSON obje
 `clientId`, `tenant`, `username`, `accessToken`, `refreshToken` and `expiresAt` (ms since the Unix
 epoch). Accounts of both kinds are kept side by side. The extension MUST create the directory with mode `0700` and write the file with mode
 `0600`, through a temporary file in the same directory renamed over it; a temporary file left by a
-failed write MUST be removed. A file that is missing counts as holding no account; one that is unparsable, has another
+failed write MUST be removed; when that removal also fails, the error of
+[sign-in errors](#sign-in-errors) names the write's error code only. A file that is missing counts as holding no account; one that is unparsable, has another
 `version` or holds an account without every field above with its type counts as unreadable and
-holding no account; when it exists but cannot be
+holding no account, including its well-formed accounts; when it exists but cannot be
 used, the next write replaces it. The first call or command that reads it with a UI shows
 `Office: ignored the unreadable token store <path>` through `notify` at level `warning`, once per
 extension instance; calls without a UI do not use up that notice.
@@ -340,9 +357,10 @@ variation selectors) MUST be removed. A field is one line: runs of white space a
 space and the ends trimmed; HTML is reduced to its text only in a search `summary`, and every other
 field keeps `<`, `>` and `&` as they are. A body (a mail or event body, a chat or channel message
 shown as the field `text`) whose Graph `contentType` is `html` is reduced to its text, with a line
-break after each `br`, `p`, `div`, `li`, `tr`, `h1`–`h6` and `blockquote` element; in any body,
-runs of white space other than line feeds are collapsed to one space, runs of three or more line
-feeds to two, and the ends trimmed. File content is only cleaned as [SharePoint](#sharepoint)
+break after each `br` (with or without attributes), `p`, `div`, `li`, `tr`, `h1`–`h6` and
+`blockquote` element; in any body, runs of white space other than line feeds are collapsed to one
+space, spaces next to a line feed removed, runs of three or more line feeds collapsed to two, and
+the ends trimmed. File content is only cleaned as [SharePoint](#sharepoint)
 says. A body or file content is cut at 20000 UTF-16 code units with the line
 `[cut at 20000 characters]` appended.
 
@@ -398,7 +416,8 @@ diagnostic `pi-dent-office: <source>: office.<key> must be <form>` (`<form>`: `a
 `common, organizations, consumers, a UUID or a domain` for a tenant, `a non-empty array of scope
 names` for a scope list, `work or personal` for an account kind, `a boolean` for
 `office.confirmWrites`), or for unknown keys
-`pi-dent-office: <source>: office has unknown keys <keys>` (`, `-joined, sorted), where `<source>`
+`pi-dent-office: <source>: office has unknown keys <keys>` (`, `-joined, sorted), or, when
+`office` is not an object, `pi-dent-office: <source>: office must be an object`, where `<source>`
 is the file that set it, shown
 through `notify` at level `warning` at `session_start` with a UI, and the setting falls back to its
 default. An environment variable of the wrong form is the diagnostic
