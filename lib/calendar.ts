@@ -13,7 +13,6 @@ import {
   type Graph,
   type Item,
 } from "./graph.ts";
-import { OfficeError } from "./http.ts";
 import { hasZone, type Input } from "./params.ts";
 
 const UTC = { Prefer: 'outlook.timezone="UTC"' };
@@ -116,11 +115,6 @@ export async function runCalendar(
     }
     case "update_event": {
       const json = eventFields(input);
-      if (Object.keys(json).length === 0) {
-        throw new OfficeError(
-          "Office: calendar.update_event requires at least one field to change",
-        );
-      }
       return writeOutput(await graph.call({ method: "PATCH", path: `/me/events/${id}`, json }));
     }
     case "delete_event":

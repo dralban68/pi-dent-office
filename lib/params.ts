@@ -33,27 +33,42 @@ export const RESPONSES = ["accept", "decline", "tentative"] as const;
 export const DEFAULT_COUNT = 10;
 export const MAX_COUNT = 50;
 
-/** A required parameter, or a pair of which one is required. */
-type Requirement = string | readonly [string, string];
-
-const REQUIRES: Readonly<Record<string, readonly Requirement[]>> = {
-  "outlook.get_message": ["id"],
-  "outlook.send_message": ["to", "subject", "body"],
-  "outlook.reply_message": ["id", "body"],
-  "calendar.get_event": ["id"],
-  "calendar.create_event": ["subject", "start", "end"],
-  "calendar.update_event": ["id"],
-  "calendar.delete_event": ["id"],
-  "calendar.respond_event": ["id", "response"],
-  "teams.list_channels": ["teamId"],
-  "teams.list_channel_messages": ["teamId", "channelId"],
-  "teams.send_channel_message": ["teamId", "channelId", "body"],
-  "teams.list_chat_messages": ["chatId"],
-  "teams.send_chat_message": ["chatId", "body"],
-  "sharepoint.search": ["query"],
-  "sharepoint.read_file": ["id"],
-  "sharepoint.upload_file": ["path", "content"],
+/** Every parameter an action uses, the required ones first (specs/office.md#actions). */
+const USES: Readonly<
+  Record<string, { readonly requires: readonly string[]; readonly uses: readonly string[] }>
+> = {
+  "outlook.list_messages": { requires: [], uses: ["folder", "query", "count"] },
+  "outlook.get_message": { requires: ["id"], uses: [] },
+  "outlook.send_message": { requires: ["to", "subject", "body"], uses: ["cc"] },
+  "outlook.reply_message": { requires: ["id", "body"], uses: ["replyAll"] },
+  "calendar.list_events": { requires: [], uses: ["start", "end", "count"] },
+  "calendar.get_event": { requires: ["id"], uses: [] },
+  "calendar.create_event": {
+    requires: ["subject", "start", "end"],
+    uses: ["timeZone", "attendees", "body", "location", "online"],
+  },
+  "calendar.update_event": {
+    requires: ["id"],
+    uses: ["subject", "start", "end", "timeZone", "attendees", "body", "location"],
+  },
+  "calendar.delete_event": { requires: ["id"], uses: [] },
+  "calendar.respond_event": { requires: ["id", "response"], uses: ["body"] },
+  "teams.list_teams": { requires: [], uses: ["count"] },
+  "teams.list_channels": { requires: ["teamId"], uses: [] },
+  "teams.list_channel_messages": { requires: ["teamId", "channelId"], uses: ["count"] },
+  "teams.send_channel_message": { requires: ["teamId", "channelId", "body"], uses: [] },
+  "teams.list_chats": { requires: [], uses: ["count"] },
+  "teams.list_chat_messages": { requires: ["chatId"], uses: ["count"] },
+  "teams.send_chat_message": { requires: ["chatId", "body"], uses: [] },
+  "sharepoint.search": { requires: ["query"], uses: ["count"] },
+  "sharepoint.list_sites": { requires: [], uses: ["query", "count"] },
+  "sharepoint.list_files": { requires: [], uses: ["driveId", "siteId", "path", "count"] },
+  "sharepoint.read_file": { requires: ["id"], uses: ["driveId", "siteId"] },
+  "sharepoint.upload_file": { requires: ["path", "content"], uses: ["driveId", "siteId"] },
 };
+
+/** The fields whose change `update_event` needs at least one of. */
+const EVENT_FIELDS = ["subject", "start", "end", "attendees", "body", "location"];
 
 /** specs/office.md#account-choice: what a personal Microsoft account cannot do. */
 const WORK_ONLY = new Set(["teams.*", "sharepoint.search", "sharepoint.list_sites"]);
@@ -61,6 +76,33 @@ const WORK_ONLY = new Set(["teams.*", "sharepoint.search", "sharepoint.list_site
 export function workOnly(service: string, action: string): boolean {
   return WORK_ONLY.has(`${service}.*`) || WORK_ONLY.has(`${service}.${action}`);
 }
+
+/** The parameters in schema order, `service`, `action` and `account` excepted. */
+export const PARAMETERS = [
+  "id",
+  "query",
+  "folder",
+  "count",
+  "to",
+  "cc",
+  "subject",
+  "body",
+  "replyAll",
+  "start",
+  "end",
+  "timeZone",
+  "attendees",
+  "location",
+  "online",
+  "response",
+  "teamId",
+  "channelId",
+  "chatId",
+  "siteId",
+  "driveId",
+  "path",
+  "content",
+] as const;
 
 export interface OfficeParams {
   readonly service: string;
@@ -113,6 +155,16 @@ const STRING_KEYS = [
 type StringKey = (typeof STRING_KEYS)[number];
 const ARRAY_KEYS = ["to", "cc", "attendees"] as const;
 type ArrayKey = (typeof ARRAY_KEYS)[number];
+/** Parameters that name a Graph path segment, so `.` and `..` would move the request. */
+const SEGMENT_KEYS = [
+  "id",
+  "folder",
+  "teamId",
+  "channelId",
+  "chatId",
+  "siteId",
+  "driveId",
+] as const;
 
 /** The parameters after validation: strings trimmed, empty ones absent, `count` defaulted. */
 export type Input = Readonly<Partial<Record<StringKey, string>>> &
@@ -123,6 +175,8 @@ export type Input = Readonly<Partial<Record<StringKey, string>>> &
     readonly count: number;
     readonly replyAll: boolean;
     readonly online: boolean;
+    /** Given parameters the action does not use, in schema order. */
+    readonly ignored: readonly string[];
   };
 
 export function isService(value: unknown): value is Service {
@@ -136,14 +190,47 @@ function trimmed(value: unknown): string | undefined {
 }
 
 /** ISO 8601 date-time: a date, `T`, a time, an optional offset. */
-const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?<zone>Z|[+-]\d{2}:\d{2})?$/;
+const DATE_TIME =
+  /^(?<y>\d{4})-(?<mo>\d{2})-(?<d>\d{2})T(?<h>\d{2}):(?<mi>\d{2})(?::(?<s>\d{2})(?:\.\d+)?)?(?<zone>Z|[+-]\d{2}:\d{2})?$/;
 
 export function hasZone(value: string): boolean {
   return DATE_TIME.exec(value)?.groups?.zone !== undefined;
 }
 
+/** A real calendar date and time: the components survive a round trip through `Date`. */
 function isDateTime(value: string): boolean {
-  return DATE_TIME.test(value) && !Number.isNaN(Date.parse(hasZone(value) ? value : `${value}Z`));
+  const groups = DATE_TIME.exec(value)?.groups;
+  if (groups === undefined) return false;
+  const [y, mo, d, h, mi, sec] = [groups.y, groups.mo, groups.d, groups.h, groups.mi, groups.s].map(
+    (part) => Number(part ?? "0"),
+  );
+  const date = new Date(Date.UTC(y ?? 0, (mo ?? 1) - 1, d ?? 0, h ?? 0, mi ?? 0, sec ?? 0));
+  return (
+    date.getUTCFullYear() === y &&
+    date.getUTCMonth() === (mo ?? 1) - 1 &&
+    date.getUTCDate() === d &&
+    date.getUTCHours() === h &&
+    date.getUTCMinutes() === mi &&
+    date.getUTCSeconds() === sec
+  );
+}
+
+function isDotSegment(value: string): boolean {
+  return value === "." || value === "..";
+}
+
+function given(params: OfficeParams): Set<string> {
+  const out = new Set<string>();
+  for (const key of PARAMETERS) {
+    const value = params[key];
+    if (value === undefined) continue;
+    if (typeof value === "string" && (key === "content" ? value === "" : value.trim() === "")) {
+      continue;
+    }
+    if (Array.isArray(value) && value.every((item) => trimmed(item) === undefined)) continue;
+    out.add(key);
+  }
+  return out;
 }
 
 /** specs/office.md#validation; the first failing check is the error. */
@@ -163,47 +250,57 @@ export function validate(params: OfficeParams): Input {
   if (account !== undefined && !isAccountKind(account)) {
     throw new OfficeError("Office: account must be one of work, personal");
   }
+  const table = USES[`${service}.${action}`] ?? { requires: [], uses: [] };
+  const present = given(params);
+  for (const name of table.requires) {
+    if (!present.has(name)) throw new OfficeError(`Office: ${service}.${action} requires ${name}`);
+  }
+  const used = new Set([...table.requires, ...table.uses]);
+  const uses = (name: string): boolean => used.has(name) && present.has(name);
+
   const strings: Partial<Record<StringKey, string>> = {};
   for (const key of STRING_KEYS) {
-    // `content` is file text: kept as given, absent only when empty.
+    if (!uses(key)) continue;
+    // `content` is file text: kept as given.
     const value = key === "content" ? params.content : trimmed(params[key]);
-    if (value !== undefined && value !== "") strings[key] = value;
+    if (value !== undefined) strings[key] = value;
   }
   const arrays: Partial<Record<ArrayKey, readonly string[]>> = {};
   for (const key of ARRAY_KEYS) {
     const value = params[key];
-    if (Array.isArray(value)) {
+    if (uses(key) && Array.isArray(value)) {
       arrays[key] = value.map((item) => trimmed(item)).filter((item) => item !== undefined);
     }
   }
-  const given = new Set<string>([
-    ...Object.keys(strings),
-    ...Object.entries(arrays)
-      .filter(([, value]) => value.length > 0)
-      .map(([key]) => key),
-  ]);
-  const present = (key: string): boolean => given.has(key);
-  for (const requirement of REQUIRES[`${service}.${action}`] ?? []) {
-    const ok = typeof requirement === "string" ? present(requirement) : requirement.some(present);
-    if (!ok) {
-      const name = typeof requirement === "string" ? requirement : requirement.join(" or ");
-      throw new OfficeError(`Office: ${service}.${action} requires ${name}`);
+  for (const key of SEGMENT_KEYS) {
+    const value = strings[key];
+    if (value !== undefined && isDotSegment(value)) {
+      throw new OfficeError(`Office: ${key} must not be . or ..`);
     }
   }
-  const count = params.count ?? DEFAULT_COUNT;
-  if (!Number.isInteger(count) || count < 1 || count > MAX_COUNT) {
+  if (strings.path !== undefined) {
+    const segments = strings.path.split("/").filter((part) => part !== "");
+    if (segments.some((part) => isDotSegment(part))) {
+      throw new OfficeError("Office: path must not contain . or .. segments");
+    }
+    if (action === "upload_file" && segments.length === 0) {
+      throw new OfficeError("Office: path must name a file");
+    }
+  }
+  const count = uses("count") ? params.count : undefined;
+  if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > MAX_COUNT)) {
     throw new OfficeError(`Office: count must be an integer from 1 to ${MAX_COUNT}`);
   }
   for (const key of ["start", "end"] as const) {
     const value = strings[key];
-    if (typeof value === "string" && !isDateTime(value)) {
+    if (value !== undefined && !isDateTime(value)) {
       throw new OfficeError(`Office: ${key} must be an ISO 8601 date-time`);
     }
   }
   const { start, end } = strings;
   if (
-    typeof start === "string" &&
-    typeof end === "string" &&
+    start !== undefined &&
+    end !== undefined &&
     hasZone(start) &&
     hasZone(end) &&
     Date.parse(end) <= Date.parse(start)
@@ -211,8 +308,13 @@ export function validate(params: OfficeParams): Input {
     throw new OfficeError("Office: end must be after start");
   }
   const response = strings.response;
-  if (action === "respond_event" && !RESPONSES.some((value) => value === response)) {
+  if (response !== undefined && !RESPONSES.some((value) => value === response)) {
     throw new OfficeError(`Office: response must be one of ${RESPONSES.join(", ")}`);
+  }
+  if (action === "update_event" && !EVENT_FIELDS.some((name) => uses(name))) {
+    throw new OfficeError(
+      `Office: calendar.update_event requires at least one of ${EVENT_FIELDS.join(", ")}`,
+    );
   }
   return {
     ...strings,
@@ -220,8 +322,9 @@ export function validate(params: OfficeParams): Input {
     service,
     action,
     ...(account === undefined ? {} : { account }),
-    count,
-    replyAll: params.replyAll === true,
-    online: params.online === true,
+    count: count ?? DEFAULT_COUNT,
+    replyAll: uses("replyAll") && params.replyAll === true,
+    online: uses("online") && params.online === true,
+    ignored: PARAMETERS.filter((name) => present.has(name) && !used.has(name)),
   };
 }

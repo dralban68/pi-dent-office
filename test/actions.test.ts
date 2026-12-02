@@ -165,7 +165,8 @@ test("calendar.update_event needs a field; respond_event maps tentative", async 
   await assert.rejects(
     call(o, { service: "calendar", action: "update_event", id: "e1", timeZone: "UTC" } as never),
     {
-      message: "Office: calendar.update_event requires at least one field to change",
+      message:
+        "Office: calendar.update_event requires at least one of subject, start, end, attendees, body, location",
     },
   );
   await call(o, {
