@@ -40,6 +40,12 @@ export interface Target {
 
 const OUTSIDE = "Office: saveTo must stay inside the working directory";
 
+/** specs/office.md#downloads: a directory or the file could not be created or written. */
+function cannotSave(relativeTarget: string, error: unknown): OfficeError {
+  const reason = errorCode(error) ?? (error instanceof Error ? error.message : String(error));
+  return new OfficeError(`Office: cannot save ${relativeTarget}: ${cleanLine(reason)}`);
+}
+
 function errorCode(error: unknown): string | undefined {
   if (typeof error !== "object" || error === null || !("code" in error)) return undefined;
   return typeof error.code === "string" ? error.code : undefined;
@@ -118,13 +124,17 @@ export async function resolveTarget(
     target = join(base, path);
   }
   const directory = dirname(target);
+  const relativeTarget = relative(base, target).split(sep).join("/");
 
   const realBase = await realpath(base);
   await checkNearestAncestor(directory, realBase);
-  await mkdir(directory, { recursive: true });
+  try {
+    await mkdir(directory, { recursive: true });
+  } catch (error) {
+    throw cannotSave(relativeTarget, error);
+  }
   if (!isInside(await realpath(directory), realBase)) throw new OfficeError(OUTSIDE);
 
-  const relativeTarget = relative(base, target).split(sep).join("/");
   if (await exists(target)) {
     throw new OfficeError(`Office: ${relativeTarget} already exists; choose another saveTo`);
   }
@@ -165,7 +175,7 @@ export async function saveDownload(
     if (errorCode(error) === "EEXIST") {
       throw new OfficeError(`Office: ${target.relative} already exists; choose another saveTo`);
     }
-    throw error;
+    throw cannotSave(target.relative, error);
   }
 
   let done = false;
@@ -208,7 +218,7 @@ async function transfer(
     } catch (error) {
       throw failureOf(error, signal, idle.signal);
     }
-    return await readBody(response, handle, maxBytes, arm, signal, idle.signal);
+    return await readBody(response, handle, maxBytes, arm, signal, idle.signal, options.target);
   } finally {
     clearTimeout(timer);
   }
@@ -221,6 +231,7 @@ async function readBody(
   arm: () => void,
   signal: AbortSignal | undefined,
   idle: AbortSignal,
+  target: Target,
 ): Promise<number> {
   try {
     if (!isOk(response.status)) {
@@ -244,7 +255,12 @@ async function readBody(
         await reader.cancel();
         throw new RequestFailure(TOO_LARGE);
       }
-      await writeAll(handle, value);
+      try {
+        await writeAll(handle, value);
+      } catch (error) {
+        await reader.cancel();
+        throw cannotSave(target.relative, error);
+      }
     }
     return total;
   } catch (error) {
@@ -279,7 +295,7 @@ async function readUpTo(response: Response, limit: number): Promise<Uint8Array> 
 
 /** Why: the caller's cancel and the idle timeout are both aborts; they must be told apart from network errors. */
 function failureOf(error: unknown, signal: AbortSignal | undefined, idle: AbortSignal): Error {
-  if (error instanceof RequestFailure || error instanceof Cancelled) return error;
+  if (error instanceof RequestFailure || error instanceof OfficeError) return error;
   if (signal?.aborted === true) return new Cancelled();
   if (idle.aborted) return new RequestFailure(TIMED_OUT);
   return new RequestFailure(`network error: ${describe(error)}`);

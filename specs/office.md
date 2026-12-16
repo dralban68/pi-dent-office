@@ -271,7 +271,9 @@ A download MUST stream the content to the file. Its limit is 268435456 bytes: an
 metadata `size` exceeds it MUST NOT be fetched, and a download MUST be abandoned once more than that
 arrived; both are the tool error `Office: <service>.<action> failed: file exceeds 268435456 bytes`.
 The content request is aborted when 30 s pass with no bytes arriving, as a timeout
-([requests](#requests)). When a download fails or is cancelled after its file was created, the
+([requests](#requests)). A failure to create a directory or to create or write the file is the tool
+error `Office: cannot save <target>: <code>`, where `<code>` is the system error code, such as
+`ENOSPC`, else its message. When a download fails or is cancelled after its file was created, the
 file MUST be removed.
 
 The result is a single item ([tool result](#result)): the attachment's or drive item's fields, then

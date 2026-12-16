@@ -11,6 +11,7 @@ import {
   type FetchFunction,
   type HttpResponse,
 } from "./http.ts";
+import { saveDownload, type Target } from "./download.ts";
 import { cleanBody, cleanHtmlText, cleanLine } from "./text.ts";
 
 /** An item as shown: ordered fields, the empty ones left out when rendered. */
@@ -83,6 +84,18 @@ export class Graph {
     );
     if (!isOk(response.status)) throw statusFailure(response);
     return response;
+  }
+
+  /** specs/office.md#downloads: streams a Graph path (`graphPath`) or an outside URL into `target`. */
+  save(source: { readonly graphPath: string } | { readonly url: string }, target: Target) {
+    const inGraph = "graphPath" in source;
+    return saveDownload({
+      fetch: this.#fetch,
+      url: inGraph ? `${GRAPH_ROOT}${source.graphPath}` : source.url,
+      headers: inGraph ? { Authorization: `Bearer ${this.#token}` } : {},
+      signal: this.#signal,
+      target,
+    });
   }
 
   /** A GET of a URL outside Graph, without the Authorization header. */

@@ -10,7 +10,8 @@ import {
   type Graph,
   type Item,
 } from "./graph.ts";
-import { isRecord, jsonOf, OfficeError, TooLarge } from "./http.ts";
+import { MAX_DOWNLOAD_BYTES, resolveTarget } from "./download.ts";
+import { isRecord, jsonOf, OfficeError, RequestFailure, TooLarge } from "./http.ts";
 import type { Input } from "./params.ts";
 import { cleanFile } from "./text.ts";
 
@@ -98,8 +99,40 @@ async function readFile(input: Input, graph: Graph): Promise<ActionOutput> {
   return { kind: "item", items: [item], more: false, body: cleanFile(text) };
 }
 
-export async function runSharePoint(input: Input, graph: Graph): Promise<ActionOutput> {
+/** specs/office.md#sharepoint, specs/office.md#downloads. */
+async function downloadFile(input: Input, graph: Graph, cwd: string): Promise<ActionOutput> {
+  const meta = await graph.call({
+    method: "GET",
+    path: `${drive(input)}/items/${seg(input.id ?? "")}`,
+  });
+  if (isRecord(meta.folder)) {
+    throw new OfficeError(
+      "Office: sharepoint.download_file saves only files; this item is a folder",
+    );
+  }
+  if (typeof meta.size === "number" && meta.size > MAX_DOWNLOAD_BYTES) {
+    throw new RequestFailure(`file exceeds ${MAX_DOWNLOAD_BYTES} bytes`);
+  }
+  const url = meta["@microsoft.graph.downloadUrl"];
+  if (typeof url !== "string") throw new RequestFailure("the item has no download URL");
+  const name = typeof meta.name === "string" ? meta.name : "";
+  const target = await resolveTarget(cwd, input.saveTo, name);
+  const bytes = await graph.save({ url }, target);
+  return {
+    kind: "item",
+    items: [{ ...driveItem(meta), saved: target.relative, bytes: String(bytes) }],
+    more: false,
+  };
+}
+
+export async function runSharePoint(
+  input: Input,
+  graph: Graph,
+  cwd: string,
+): Promise<ActionOutput> {
   switch (input.action) {
+    case "download_file":
+      return downloadFile(input, graph, cwd);
     case "search": {
       const body = await graph.call({
         method: "POST",

@@ -13,9 +13,52 @@ import {
   type Graph,
   type Item,
 } from "./graph.ts";
+import { MAX_DOWNLOAD_BYTES, resolveTarget } from "./download.ts";
+import { OfficeError, RequestFailure } from "./http.ts";
 import type { Input } from "./params.ts";
 
 const TEXT_BODY = { Prefer: 'outlook.body-content-type="text"' };
+const ATTACHMENT_FIELDS = "id,name,contentType,size,isInline";
+const ATTACHMENT_TYPES: Readonly<Record<string, string>> = {
+  "#microsoft.graph.fileAttachment": "file",
+  "#microsoft.graph.itemAttachment": "item",
+  "#microsoft.graph.referenceAttachment": "link",
+};
+
+function attachment(source: Record<string, unknown>): Item {
+  const odataType = source["@odata.type"];
+  return {
+    id: field(source, "id"),
+    name: field(source, "name"),
+    type: typeof odataType === "string" ? (ATTACHMENT_TYPES[odataType] ?? "") : "",
+    contentType: field(source, "contentType"),
+    size: field(source, "size"),
+    inline: source.isInline === true ? "yes" : "",
+  };
+}
+
+/** specs/office.md#outlook, specs/office.md#downloads. */
+async function downloadAttachment(input: Input, graph: Graph, cwd: string): Promise<ActionOutput> {
+  const path = `/me/messages/${seg(input.id ?? "")}/attachments/${seg(input.attachmentId ?? "")}`;
+  const meta = await graph.call({ method: "GET", path, query: { $select: ATTACHMENT_FIELDS } });
+  const item = attachment(meta);
+  if (item.type !== "file") {
+    throw new OfficeError(
+      `Office: outlook.download_attachment saves only file attachments; this one is ${item.type || "unknown"}`,
+    );
+  }
+  if (typeof meta.size === "number" && meta.size > MAX_DOWNLOAD_BYTES) {
+    throw new RequestFailure(`file exceeds ${MAX_DOWNLOAD_BYTES} bytes`);
+  }
+  const name = typeof meta.name === "string" ? meta.name : "";
+  const target = await resolveTarget(cwd, input.saveTo, name);
+  const bytes = await graph.save({ graphPath: `${path}/$value` }, target);
+  return {
+    kind: "item",
+    items: [{ ...item, saved: target.relative, bytes: String(bytes) }],
+    more: false,
+  };
+}
 
 function message(source: Record<string, unknown>): Item {
   return {
@@ -29,8 +72,19 @@ function message(source: Record<string, unknown>): Item {
   };
 }
 
-export async function runOutlook(input: Input, graph: Graph): Promise<ActionOutput> {
+export async function runOutlook(input: Input, graph: Graph, cwd: string): Promise<ActionOutput> {
   switch (input.action) {
+    case "list_attachments": {
+      const body = await graph.call({
+        method: "GET",
+        path: `/me/messages/${seg(input.id ?? "")}/attachments`,
+        query: { $top: String(input.count), $select: ATTACHMENT_FIELDS },
+      });
+      const { values, more } = collection(body);
+      return { kind: "list", items: values.map((value) => attachment(value)), more };
+    }
+    case "download_attachment":
+      return downloadAttachment(input, graph, cwd);
     case "list_messages": {
       const query: Record<string, string> = {
         $top: String(input.count),

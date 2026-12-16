@@ -149,16 +149,16 @@ export function resultText(
   return lines.join("\n");
 }
 
-function run(input: Input, graph: Graph, now: () => number): Promise<ActionOutput> {
+function run(input: Input, graph: Graph, now: () => number, cwd: string): Promise<ActionOutput> {
   switch (input.service) {
     case "outlook":
-      return runOutlook(input, graph);
+      return runOutlook(input, graph, cwd);
     case "calendar":
       return runCalendar(input, graph, now);
     case "teams":
       return runTeams(input, graph);
     default:
-      return runSharePoint(input, graph);
+      return runSharePoint(input, graph, cwd);
   }
 }
 
@@ -277,7 +277,7 @@ export async function runOffice(
   });
   let output: ActionOutput;
   try {
-    output = await run(input, new Graph(options.fetch, token, signal), options.now);
+    output = await run(input, new Graph(options.fetch, token, signal), options.now, context.cwd);
   } catch (error) {
     if (error instanceof RequestFailure) {
       throw new OfficeError(
