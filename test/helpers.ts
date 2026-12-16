@@ -146,6 +146,39 @@ export async function call(
   return { result, text: textOf(result), notices, updates };
 }
 
+/** Calls with a UI; resolves with the error the call ended with, its notices and partial updates. */
+export async function callWithUI(
+  instance: ReturnType<typeof office>,
+  params: OfficeParams,
+  signal?: AbortSignal,
+) {
+  const notices: Notice[] = [];
+  const updates: string[] = [];
+  const error = await instance.tool
+    .execute("call-1", params as never, signal, (partial) => updates.push(textOf(partial)), {
+      hasUI: true,
+      cwd: process.cwd(),
+      ui: {
+        notify: (message: string, level: string) => notices.push({ message, level }),
+        confirm: async () => false,
+      },
+    } as never)
+    .then(
+      () => "",
+      (e: Error) => e.message,
+    );
+  return { error, notices, updates };
+}
+
+/** Lets background work run until `check` holds; throws when it never does. */
+export async function until(check: () => boolean): Promise<void> {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  throw new Error("the condition was not reached");
+}
+
 export function textOf(result: { content: { type: string; text?: string }[] }): string {
   return result.content.map((part) => part.text ?? "").join("\n");
 }

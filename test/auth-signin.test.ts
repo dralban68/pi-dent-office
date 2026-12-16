@@ -11,11 +11,14 @@ import {
   LOGIN,
   NOW,
   call,
+  callWithUI,
   fakeFetch,
+  idToken,
   json,
   office,
   signIn,
   tempHome,
+  until,
   type Notice,
   type Reply,
 } from "./helpers.ts";
@@ -55,12 +58,15 @@ test("concurrent calls on first use share one device sign-in", async (t) => {
     [`POST ${LOGIN}/token`]: () => answers.shift() ?? tokens(),
     ...me,
   });
-  const [a, b] = await Promise.all([call(o, params, true), call(o, params, true)]);
+  const [a, b] = await Promise.all([callWithUI(o, params), callWithUI(o, params)]);
   assert.equal(codes, 1);
-  assert.match(a.text, /No items/);
-  assert.match(b.text, /No items/);
-  assert.equal(a.notices.length, 1);
-  assert.equal(b.notices.length, 1);
+  assert.match(a.error, /ABCD-1234.* Then call Office again\.$/);
+  assert.equal(b.error, a.error);
+  await until(() => [...a.notices, ...b.notices].some((n) => n.message.includes("signed in as")));
+  // The prompt reaches both calls; the starter alone also gets the outcome.
+  assert.equal(a.notices.length + b.notices.length, 3);
+  const { text } = await call(o, params);
+  assert.match(text, /No items/);
 });
 
 test("concurrent refreshes of one account share one request", async (t) => {
@@ -130,10 +136,9 @@ test("polling reports error_description and a token answer without access_token"
       [`POST ${LOGIN}/devicecode`]: () => code(),
       [`POST ${LOGIN}/token`]: () => answer,
     });
-    return call(o, params, true).then(
-      () => "",
-      (e: Error) => e.message,
-    );
+    const ui = await callWithUI(o, params);
+    await until(() => ui.notices.length === 2);
+    return ui.notices[1]?.message ?? "";
   };
   assert.equal(
     await run(json({ error: "expired_token", error_description: "gone\nmore" }, 400)),
@@ -159,9 +164,12 @@ test("polling goes on after a network failure, a 5xx and a non-JSON body", async
     [`POST ${LOGIN}/token`]: (request) => (steps.shift() ?? (() => tokens()))(request),
     ...me,
   });
-  const { text } = await call(o, params, true);
-  assert.match(text, /No items/);
+  const ui = await callWithUI(o, params);
+  await until(() => ui.notices.length === 2);
   assert.equal(steps.length, 0);
+  assert.equal(ui.notices[1]?.level, "info");
+  const { text } = await call(o, params);
+  assert.match(text, /No items/);
 });
 
 test("a failing poll still ends when expires_in passes", async (t) => {
@@ -169,8 +177,11 @@ test("a failing poll still ends when expires_in passes", async (t) => {
     [`POST ${LOGIN}/devicecode`]: () => code({ expires_in: 60 }),
     [`POST ${LOGIN}/token`]: () => new Response("x", { status: 500 }),
   });
-  await assert.rejects(call(o, params, true), {
+  const { notices } = await callWithUI(o, params);
+  await until(() => notices.length === 2);
+  assert.deepEqual(notices[1], {
     message: "Office: sign-in failed: the code expired",
+    level: "error",
   });
 });
 
@@ -248,12 +259,16 @@ test("with a UI, the earlier failure is notified as an error and a new sign-in s
   await assert.rejects(call(o, params));
   await settle();
   declined = false;
-  const { notices, text } = await call(o, params, true);
+  const { error, notices } = await callWithUI(o, params);
+  assert.match(error, /ABCD-1234.* Then call Office again\.$/);
   assert.deepEqual(notices[0], {
     message: "Office: sign-in failed: authorization_declined",
     level: "error",
   });
   assert.equal(notices[1]?.level, "info");
+  await until(() => notices.length === 3);
+  assert.equal(notices[2]?.message, "Office: work account signed in as unknown");
+  const { text } = await call(o, params);
   assert.match(text, /No items/);
 });
 
@@ -275,4 +290,91 @@ test("the unreadable-store notice is used up only when shown, at level warning",
     { message: `Office: ignored the unreadable token store ${storePath(home)}`, level: "warning" },
   ]);
   o.auth.logout("work");
+});
+
+test("a tool call with a UI settles while the user has not signed in yet", async (t) => {
+  const home = tempHome(t);
+  let approved = false;
+  const o = office(home, {
+    [`POST ${LOGIN}/devicecode`]: () => code(),
+    [`POST ${LOGIN}/token`]: async () => {
+      await later();
+      return approved ? tokens() : pending();
+    },
+    ...me,
+  });
+  const ui = await callWithUI(o, params);
+  assert.match(ui.error, /ABCD-1234.* Then call Office again\.$/);
+  await settle();
+  assert.ok(o.requests.some((r) => r.url.endsWith("/token")));
+  assert.equal(ui.notices.length, 1);
+  approved = true;
+  await until(() => ui.notices.length === 2);
+  const { text } = await call(o, params);
+  assert.match(text, /No items/);
+});
+
+test("the starter's notify later receives the outcome with the username", async (t) => {
+  const o = office(tempHome(t), {
+    [`POST ${LOGIN}/devicecode`]: () => code(),
+    [`POST ${LOGIN}/token`]: () =>
+      json({
+        access_token: "a",
+        refresh_token: "r",
+        expires_in: 3600,
+        id_token: idToken({ preferred_username: "ada@example.com" }),
+      }),
+  });
+  const ui = await callWithUI(o, params);
+  await until(() => ui.notices.length === 2);
+  assert.deepEqual(ui.notices[1], {
+    message: "Office: work account signed in as ada@example.com",
+    level: "info",
+  });
+});
+
+test("a failure after the call returned is notified at level error", async (t) => {
+  const o = office(tempHome(t), {
+    [`POST ${LOGIN}/devicecode`]: () => code(),
+    [`POST ${LOGIN}/token`]: () => json({ error: "expired_token" }, 400),
+  });
+  const ui = await callWithUI(o, params);
+  assert.match(ui.error, /ABCD-1234/);
+  await until(() => ui.notices.length === 2);
+  assert.deepEqual(ui.notices[1], {
+    message: "Office: sign-in failed: expired_token",
+    level: "error",
+  });
+});
+
+test("/office login still waits for the sign-in and ends with the outcome", async (t) => {
+  const home = tempHome(t);
+  let approved = false;
+  const o = office(home, {
+    [`POST ${LOGIN}/devicecode`]: () => code(),
+    [`POST ${LOGIN}/token`]: async () => {
+      await later();
+      return approved
+        ? json({
+            access_token: "a",
+            expires_in: 3600,
+            id_token: idToken({ preferred_username: "ada@example.com" }),
+          })
+        : pending();
+    },
+    ...me,
+  });
+  const notices: string[] = [];
+  let settled = false;
+  const running = o
+    .command("login", (message) => notices.push(message))
+    .then(() => {
+      settled = true;
+    });
+  await settle();
+  assert.equal(settled, false);
+  assert.match(notices[0] ?? "", /ABCD-1234/);
+  approved = true;
+  await running;
+  assert.deepEqual(notices, [notices[0], "Office: work account signed in as ada@example.com"]);
 });

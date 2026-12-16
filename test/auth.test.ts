@@ -10,11 +10,13 @@ import {
   LOGIN,
   NOW,
   call,
+  callWithUI,
   idToken,
   json,
   office,
   signIn,
   tempHome,
+  until,
   type Reply,
 } from "./helpers.ts";
 
@@ -78,7 +80,7 @@ test("without a UI, the prompt is the tool error and polling stores the account"
   assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
 });
 
-test("with a UI, the prompt is notified and shown, and the call waits for the sign-in", async (t) => {
+test("with a UI, the prompt is notified and shown, the call ends at once, and the outcome follows", async (t) => {
   const home = tempHome(t);
   const o = office(
     home,
@@ -87,29 +89,44 @@ test("with a UI, the prompt is notified and shown, and the call waits for the si
       json({ access_token: "a", expires_in: 3600 }),
     ]),
   );
-  const { text, notices, updates } = await call(o, params, true);
-  assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
+  const { error, notices, updates } = await callWithUI(o, params);
+  assert.equal(error, `${PROMPT} Then call Office again.`);
   assert.deepEqual(notices[0], { message: PROMPT, level: "info" });
   assert.deepEqual(updates, [PROMPT]);
+  await until(() => notices.length === 2);
+  assert.deepEqual(notices[1], {
+    message: "Office: work account signed in as unknown",
+    level: "info",
+  });
   assert.equal(readStore(storePath(home)).accounts[0]?.username, "unknown");
+  const { text } = await call(o, params);
+  assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
 });
 
-test("a declined sign-in is the error of the waiting call", async (t) => {
+test("a declined sign-in after the call returned is notified at level error", async (t) => {
   const home = tempHome(t);
   const o = office(home, deviceRoutes([json({ error: "authorization_declined" }, 400)]));
-  await assert.rejects(call(o, params, true), {
+  const { error, notices } = await callWithUI(o, params);
+  assert.equal(error, `${PROMPT} Then call Office again.`);
+  await until(() => notices.length === 2);
+  assert.deepEqual(notices[1], {
     message: "Office: sign-in failed: authorization_declined",
+    level: "error",
   });
 });
 
-test("the code expires after expires_in", async (t) => {
+test("the code expires after expires_in, notified to the starter at level error", async (t) => {
   const home = tempHome(t);
   const o = office(
     home,
     deviceRoutes(Array.from({ length: 400 }, () => json({ error: "authorization_pending" }, 400))),
   );
-  await assert.rejects(call(o, params, true), {
+  const { error, notices } = await callWithUI(o, params);
+  assert.equal(error, `${PROMPT} Then call Office again.`);
+  await until(() => notices.length === 2);
+  assert.deepEqual(notices[1], {
     message: "Office: sign-in failed: the code expired",
+    level: "error",
   });
 });
 

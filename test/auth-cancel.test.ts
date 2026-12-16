@@ -3,7 +3,19 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "node:test";
 
-import { LOGIN, GRAPH, NOW, call, json, office, signIn, tempHome, type Reply } from "./helpers.ts";
+import {
+  LOGIN,
+  GRAPH,
+  NOW,
+  call,
+  callWithUI,
+  json,
+  office,
+  signIn,
+  tempHome,
+  until,
+  type Reply,
+} from "./helpers.ts";
 import { storePath, readStore } from "../lib/store.ts";
 
 /** specs/office.md#device-sign-in: cancellation, logout, joining, unseen sign-ins. */
@@ -110,19 +122,15 @@ test("the starter's notify shows the outcome after the starter stopped waiting",
     },
   });
   const notices: { message: string; level: string }[] = [];
-  const controller = new AbortController();
   const running = o.auth
-    .accessToken("work", controller.signal, {
+    .accessToken("work", undefined, {
       hasUI: true,
       notify: (message, level) => notices.push({ message, level }),
     })
     .catch((e: Error) => e.message);
-  await settle();
-  controller.abort();
-  assert.equal(await running, "Office: cancelled");
+  assert.match(await running, /ABCD-1234.* Then call Office again\.$/);
   approved = true;
-  await settle();
-  assert.equal(notices.length, 2);
+  await until(() => notices.length === 2);
   assert.match(notices[0]?.message ?? "", /ABCD-1234/);
   assert.deepEqual(notices[1], {
     message: "Office: work account signed in as unknown",
@@ -130,7 +138,7 @@ test("the starter's notify shows the outcome after the starter stopped waiting",
   });
 });
 
-test("/office logout during a device sign-in tells its waiters and notifies nothing else", async (t) => {
+test("/office logout during a device sign-in notifies nothing else", async (t) => {
   const home = tempHome(t);
   const o = office(home, {
     [`POST ${LOGIN}/devicecode`]: () => code(),
@@ -140,20 +148,19 @@ test("/office logout during a device sign-in tells its waiters and notifies noth
     },
   });
   const notices: { message: string; level: string }[] = [];
-  const waiter = o.auth
+  const starter = await o.auth
     .accessToken("work", undefined, {
       hasUI: true,
       notify: (message, level) => notices.push({ message, level }),
     })
     .catch((e: Error) => e.message);
-  const cancelled = new AbortController();
-  const starterless = o.auth
-    .accessToken("work", cancelled.signal, { hasUI: true, notify: () => {} })
+  const joiner = await o.auth
+    .accessToken("work", undefined, { hasUI: true, notify: () => {} })
     .catch((e: Error) => e.message);
+  assert.match(starter, /ABCD-1234.* Then call Office again\.$/);
+  assert.match(joiner, /ABCD-1234.* Then call Office again\.$/);
   await settle();
   o.auth.logout("work");
-  assert.equal(await waiter, "Office: sign-in failed: stopped by /office logout");
-  assert.equal(await starterless, "Office: sign-in failed: stopped by /office logout");
   await settle();
   assert.equal(notices.length, 1);
   assert.match(notices[0]?.message ?? "", /ABCD-1234/);
@@ -233,9 +240,12 @@ test("polling goes on after 503 with a JSON error and after temporarily_unavaila
     [`POST ${LOGIN}/token`]: (request) => (steps.shift() ?? (() => tokens()))(request),
     ...me,
   });
-  const { text } = await call(o, params, true);
-  assert.match(text, /No items/);
+  const ui = await callWithUI(o, params);
+  assert.match(ui.error, /ABCD-1234.* Then call Office again\.$/);
+  await until(() => ui.notices.length === 2);
   assert.equal(steps.length, 0);
+  const { text } = await call(o, params);
+  assert.match(text, /No items/);
 });
 
 test("invisible characters are removed from the error of a sign-in failure", async (t) => {

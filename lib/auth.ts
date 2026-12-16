@@ -67,6 +67,14 @@ interface Started {
   readonly done: Promise<Account>;
 }
 
+/** A prompt shown by a call; `starter` is whether that call started the sign-in. */
+interface Shown {
+  readonly entry: DeviceSignIn;
+  readonly starter: boolean;
+  readonly started: Started;
+  readonly prompt: string;
+}
+
 interface TokenAnswer {
   readonly status: number;
   readonly body: Record<string, unknown>;
@@ -258,8 +266,10 @@ export class Auth {
     const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
     if (signedIn !== undefined) return signedIn.accessToken;
     if (prompter.hasUI) {
-      return (await this.#signInWithUI(profile, signal, prompter.notify, prompter.update))
-        .accessToken;
+      // The turn goes on while the user signs in (specs/office.md#device-sign-in).
+      const shown = await this.#showPrompt(profile, signal, prompter.notify, prompter.update);
+      if (shown.starter) this.#reportLater(shown.entry, profile, prompter.notify);
+      throw new OfficeError(`${shown.prompt} Then call Office again.`);
     }
     const key = keyOf(profile);
     const { entry } = this.#joinOrStart(profile, false);
@@ -270,13 +280,13 @@ export class Auth {
     throw new OfficeError(earlier === undefined ? prompt : `${earlier}\n${prompt}`);
   }
 
-  /** Shows the prompt, then waits for the sign-in; a starter that stops waiting still learns the outcome. */
-  async #signInWithUI(
+  /** Joins or starts the device sign-in and shows its prompt once the code is known. */
+  async #showPrompt(
     profile: Profile,
     signal: AbortSignal | undefined,
     notify: Notify,
     update?: (text: string) => void,
-  ): Promise<Account> {
+  ): Promise<Shown> {
     throwIfAborted(signal);
     const key = keyOf(profile);
     const { entry, starter } = this.#joinOrStart(profile, true);
@@ -293,6 +303,17 @@ export class Auth {
     const prompt = this.#prompt(profile, started);
     notify(prompt, "info");
     update?.(prompt);
+    return { entry, starter, started, prompt };
+  }
+
+  /** `/office login`: shows the prompt, then waits for the sign-in; a starter that stops waiting still learns the outcome. */
+  async #signInAndWait(
+    profile: Profile,
+    signal: AbortSignal | undefined,
+    notify: Notify,
+  ): Promise<Account> {
+    const key = keyOf(profile);
+    const { entry, starter, started } = await this.#showPrompt(profile, signal, notify);
     try {
       return await waitFor(started.done, signal);
     } catch (error) {
@@ -350,7 +371,7 @@ export class Auth {
     const profile = this.profile(kind);
     const signedIn = await this.#storedOrRefreshed(profile, signal, notify);
     if (signedIn !== undefined) return signedIn;
-    return this.#signInWithUI(profile, signal, notify ?? (() => {}));
+    return this.#signInAndWait(profile, signal, notify ?? (() => {}));
   }
 
   /** `/office logout`: stops a running device sign-in and refresh of `kind` and removes its account. */

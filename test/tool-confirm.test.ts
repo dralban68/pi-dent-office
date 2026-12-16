@@ -93,12 +93,15 @@ test("the partial result names the account kind of the call", async (t) => {
     [`GET ${GRAPH}/me/mailFolders/inbox/messages`]: () => json({ value: [] }),
   });
   const kinds: unknown[] = [];
-  await o.tool.execute(
-    "c",
-    { service: "outlook", action: "list_messages", account: "personal" } as never,
-    undefined,
-    (partial) => kinds.push(partial.details?.account),
-    { hasUI: true, ui: { notify: () => undefined } } as never,
+  await assert.rejects(
+    o.tool.execute(
+      "c",
+      { service: "outlook", action: "list_messages", account: "personal" } as never,
+      undefined,
+      (partial) => kinds.push(partial.details?.account),
+      { hasUI: true, ui: { notify: () => undefined } } as never,
+    ),
+    (e: Error) => e.message.endsWith(" Then call Office again."),
   );
   assert.deepEqual(kinds, ["personal"]);
 });
