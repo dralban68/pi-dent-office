@@ -83,7 +83,8 @@ check is the tool error:
    `upload_file`, `path` has a non-empty segment, else `Office: path must name a file`; `saveTo`
    does not start with `/`, `\` or a drive letter and colon (such as `C:`), and no segment of it,
    split at `/` and `\`, is `.` or `..`, else
-   `Office: saveTo must be a relative path without . or .. segments`.
+   `Office: saveTo must be a relative path without . or .. segments`; `saveTo` contains no `:` and
+   no Unicode Cc character, else `Office: saveTo must not contain : or control characters`.
 6. `count`, when the action uses it, is an integer from 1 to 50, else
    `Office: count must be an integer from 1 to 50`.
 7. `start` and `end`, when the action uses them, are date-times [ISO 8601] of the form
@@ -250,9 +251,11 @@ attachment or drive item, unchanged, to a new file under the call's working dire
 and MUST NOT write anywhere else.
 
 The file name of a download is the item's `name` with invisible characters (as in
-[tool result](#result)) removed, each of `/ \ : * ? " < > |` replaced by `_`, white space and `.`
+[tool result](#result)), tabs and line feeds removed, each of `/ \ : * ? " < > |` replaced by `_`, white space and `.`
 removed from both ends, and cut at 200 UTF-16 code units (one unit less when the cut would split a
-surrogate pair); when that leaves it empty, it is `download`. The target is:
+surrogate pair); when that leaves it empty, it is `download`. A file name whose part before its
+first `.` is a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`,
+ignoring case) gets a leading `_`. The target is:
 
 - without `saveTo`, the file name in the working directory;
 - with a `saveTo` ending in `/` or `\`, or naming an existing directory, the file name in that
@@ -273,8 +276,10 @@ arrived; both are the tool error `Office: <service>.<action> failed: file exceed
 The content request is aborted when 30 s pass with no bytes arriving, as a timeout
 ([requests](#requests)). A failure to create a directory or to create or write the file is the tool
 error `Office: cannot save <target>: <code>`, where `<code>` is the system error code, such as
-`ENOSPC`, else its message. When a download fails or is cancelled after its file was created, the
-file MUST be removed.
+`ENOSPC`, else its message; so is any other failure to inspect the target's path. The download
+succeeds only once the file is closed and the call is not cancelled. When a download fails or is
+cancelled after its file was created, the file MUST be removed, unless the target no longer is that
+file.
 
 The result is a single item ([tool result](#result)): the attachment's or drive item's fields, then
 `saved`, the target relative to the working directory, `/`-separated, and `bytes`, the number of
@@ -299,7 +304,8 @@ the call's account kind; on 429 or 503 with a
 `Office: cancelled`. The tool MUST NOT retry a request.
 
 A tool result, error, notification, update or log line MUST NOT contain an access token or a
-refresh token.
+refresh token; the tool error of a call MUST show each occurrence of the call's access token, and of
+a download URL, as `[redacted]`.
 
 ## 5. Sign-in {#sign-in}
 
@@ -546,6 +552,9 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 - Paging beyond 50 items is not offered.
 - Item and link attachments cannot be downloaded; neither can a file over 268435456 bytes.
 - A download is not resumed; an interrupted one starts again.
+- The containment check of [downloads](#downloads) works on path names: a process that replaces
+  a directory inside the working directory during a download can redirect it.
+- `saveTo` segments that are Windows device names are not refused.
 - Logout does not revoke the refresh token at Microsoft.
 - Two pi processes writing the token store at once can lose one write; there is no file lock.
 - A command run without a UI has no channel to report its outcome.
