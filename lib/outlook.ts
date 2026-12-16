@@ -30,7 +30,10 @@ function attachment(source: Record<string, unknown>): Item {
   return {
     id: field(source, "id"),
     name: field(source, "name"),
-    type: typeof odataType === "string" ? (ATTACHMENT_TYPES[odataType] ?? "") : "",
+    type:
+      typeof odataType === "string" && Object.hasOwn(ATTACHMENT_TYPES, odataType)
+        ? (ATTACHMENT_TYPES[odataType] ?? "")
+        : "",
     contentType: field(source, "contentType"),
     size: field(source, "size"),
     inline: source.isInline === true ? "yes" : "",

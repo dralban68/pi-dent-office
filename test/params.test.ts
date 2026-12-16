@@ -125,6 +125,9 @@ test("saveTo is a relative path without . or .. segments", () => {
     "Office: saveTo must be a relative path without . or .. segments",
   );
   assert.equal(validate({ ...sp, saveTo: "docs/" }).saveTo, "docs/");
+  for (const saveTo of ["a.txt:stream", "a\nb", "a\u0000b", "x/y\tz"]) {
+    fails({ ...sp, saveTo }, "Office: saveTo must not contain : or control characters");
+  }
 });
 
 test("saveTo is trimmed before the check and use", () => {

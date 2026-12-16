@@ -276,13 +276,17 @@ export async function runOffice(
     ...(update === undefined ? {} : { update: (text: string) => update(text, kind) }),
   });
   let output: ActionOutput;
+  const graph = new Graph(options.fetch, token, signal);
   try {
-    output = await run(input, new Graph(options.fetch, token, signal), options.now, context.cwd);
+    output = await run(input, graph, options.now, context.cwd);
   } catch (error) {
     if (error instanceof RequestFailure) {
       throw new OfficeError(
-        `Office: ${input.service}.${input.action} failed: ${error.reasonFor(kind)}`,
+        graph.redact(`Office: ${input.service}.${input.action} failed: ${error.reasonFor(kind)}`),
       );
+    }
+    if (error instanceof OfficeError && graph.redact(error.message) !== error.message) {
+      throw new OfficeError(graph.redact(error.message));
     }
     throw error;
   }

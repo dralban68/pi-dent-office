@@ -114,7 +114,9 @@ async function downloadFile(input: Input, graph: Graph, cwd: string): Promise<Ac
     throw new RequestFailure(`file exceeds ${MAX_DOWNLOAD_BYTES} bytes`);
   }
   const url = meta["@microsoft.graph.downloadUrl"];
-  if (typeof url !== "string") throw new RequestFailure("the item has no download URL");
+  if (typeof url !== "string" || url.trim() === "") {
+    throw new RequestFailure("the item has no download URL");
+  }
   const name = typeof meta.name === "string" ? meta.name : "";
   const target = await resolveTarget(cwd, input.saveTo, name);
   const bytes = await graph.save({ url }, target);

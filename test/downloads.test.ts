@@ -216,10 +216,57 @@ test("sharepoint.download_file saves the item without Authorization", async (t) 
   assert.ok(text.endsWith("saved: x/d.pptx\nbytes: 2"), text);
 });
 
+test("an unknown attachment type is unknown, also when it names an object property", async (t) => {
+  const { o, cwd } = setup(t, attachmentRoutes("constructor"));
+  await assert.rejects(
+    call(
+      o,
+      { service: "outlook", action: "download_attachment", id: "m1", attachmentId: "a1" } as never,
+      false,
+      undefined,
+      undefined,
+      cwd,
+    ),
+    {
+      message:
+        "Office: outlook.download_attachment saves only file attachments; this one is unknown",
+    },
+  );
+  assert.equal(o.requests.length, 1);
+});
+
+test("the tool error shows the access token and the download URL as [redacted]", async (t) => {
+  const { o, cwd } = setup(t, {
+    [`GET ${GRAPH}/me/drive/items/i1`]: () =>
+      json({ id: "i1", name: "a", "@microsoft.graph.downloadUrl": "https://dl/secret-sig" }),
+    "GET https://dl/secret-sig": () =>
+      json(
+        { error: { code: "Bad", message: "saw https://dl/secret-sig and Bearer access-1" } },
+        400,
+      ),
+  });
+  await assert.rejects(
+    call(
+      o,
+      { service: "sharepoint", action: "download_file", id: "i1" } as never,
+      false,
+      undefined,
+      undefined,
+      cwd,
+    ),
+    {
+      message:
+        "Office: sharepoint.download_file failed: HTTP 400: Bad: saw [redacted] and Bearer [redacted]",
+    },
+  );
+});
+
 test("sharepoint.download_file refuses a folder and an item without a download URL", async (t) => {
   const { o, cwd } = setup(t, {
     [`GET ${GRAPH}/me/drive/items/f1`]: () => json({ id: "f1", name: "F", folder: {} }),
     [`GET ${GRAPH}/me/drive/items/i2`]: () => json({ id: "i2", name: "n", size: 1 }),
+    [`GET ${GRAPH}/me/drive/items/i3`]: () =>
+      json({ id: "i3", name: "n", size: 1, "@microsoft.graph.downloadUrl": " " }),
   });
   const download = (id: string) =>
     call(
@@ -233,8 +280,10 @@ test("sharepoint.download_file refuses a folder and an item without a download U
   await assert.rejects(download("f1"), {
     message: "Office: sharepoint.download_file saves only files; this item is a folder",
   });
-  await assert.rejects(download("i2"), {
-    message: "Office: sharepoint.download_file failed: the item has no download URL",
-  });
-  assert.equal(o.requests.length, 2);
+  for (const id of ["i2", "i3"]) {
+    await assert.rejects(download(id), {
+      message: "Office: sharepoint.download_file failed: the item has no download URL",
+    });
+  }
+  assert.equal(o.requests.length, 3);
 });

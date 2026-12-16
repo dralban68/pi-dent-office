@@ -320,6 +320,9 @@ export function validate(params: OfficeParams): Input {
     if (/^([A-Za-z]:|[/\\])/.test(saveTo) || segments.some((part) => isDotSegment(part))) {
       throw new OfficeError("Office: saveTo must be a relative path without . or .. segments");
     }
+    if (/[:\p{Cc}]/u.test(saveTo)) {
+      throw new OfficeError("Office: saveTo must not contain : or control characters");
+    }
   }
   const count = uses("count") ? params.count : undefined;
   if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > MAX_COUNT)) {

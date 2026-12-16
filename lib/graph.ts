@@ -40,11 +40,23 @@ export class Graph {
   readonly #fetch: FetchFunction;
   readonly #token: string;
   readonly #signal: AbortSignal | undefined;
+  /** specs/office.md#requests: the access token and the download URLs of this call. */
+  readonly #secrets: Set<string>;
 
   constructor(fetch: FetchFunction, token: string, signal: AbortSignal | undefined) {
     this.#fetch = fetch;
     this.#token = token;
     this.#signal = signal;
+    this.#secrets = new Set([token]);
+  }
+
+  /** specs/office.md#requests: `text` with each secret of this call shown as `[redacted]`. */
+  redact(text: string): string {
+    let out = text;
+    for (const secret of this.#secrets) {
+      if (secret !== "") out = out.replaceAll(secret, "[redacted]");
+    }
+    return out;
   }
 
   /** Sends a Graph request; the JSON body of a 2xx answer, or a failure. */
@@ -89,6 +101,7 @@ export class Graph {
   /** specs/office.md#downloads: streams a Graph path (`graphPath`) or an outside URL into `target`. */
   save(source: { readonly graphPath: string } | { readonly url: string }, target: Target) {
     const inGraph = "graphPath" in source;
+    if (!inGraph) this.#secrets.add(source.url);
     return saveDownload({
       fetch: this.#fetch,
       url: inGraph ? `${GRAPH_ROOT}${source.graphPath}` : source.url,
@@ -100,6 +113,7 @@ export class Graph {
 
   /** A GET of a URL outside Graph, without the Authorization header. */
   async download(url: string, maxBytes: number): Promise<HttpResponse> {
+    this.#secrets.add(url);
     const response = await send(this.#fetch, { url, method: "GET" }, this.#signal, maxBytes);
     if (!isOk(response.status)) throw statusFailure(response);
     return response;
