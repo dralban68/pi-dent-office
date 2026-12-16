@@ -553,7 +553,8 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 - Item and link attachments cannot be downloaded; neither can a file over 268435456 bytes.
 - A download is not resumed; an interrupted one starts again.
 - The containment check of [downloads](#downloads) works on path names: a process that replaces
-  a directory inside the working directory during a download can redirect it.
+  a directory inside the working directory during a download can redirect it, and one that
+  replaces the target while a failed download is removed can lose its replacement.
 - `saveTo` segments that are Windows device names are not refused.
 - Logout does not revoke the refresh token at Microsoft.
 - Two pi processes writing the token store at once can lose one write; there is no file lock.

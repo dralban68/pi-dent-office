@@ -2,7 +2,7 @@
 
 import type { Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rm, stat, type FileHandle } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 
 import {
   Cancelled,
@@ -65,9 +65,9 @@ function isAbsent(error: unknown): boolean {
   return code === "ENOENT" || code === "ENOTDIR";
 }
 
+/** Why: a case-sensitive string prefix, as `path.relative` ignores case on Windows. */
 function isInside(path: string, root: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
+  return path === root || path.startsWith(root.endsWith(sep) ? root : root + sep);
 }
 
 /** The directory of the target, walked up to its nearest existing entry, must resolve inside `root`. */
@@ -155,6 +155,8 @@ export interface DownloadOptions {
   readonly headers: Readonly<Record<string, string>>;
   readonly signal: AbortSignal | undefined;
   readonly target: Target;
+  /** specs/office.md#requests: hides secrets in an error body before it is cut. */
+  readonly redact?: (text: string) => string;
 }
 
 /** specs/office.md#downloads: the idle timeout and the byte limit, injectable for tests. */
@@ -273,7 +275,7 @@ async function transfer(
     } catch (error) {
       throw failureOf(error, signal, idle.signal);
     }
-    return await readBody(response, handle, maxBytes, arm, signal, idle.signal, options.target);
+    return await readBody(response, handle, maxBytes, arm, signal, idle.signal, options);
   } finally {
     clearTimeout(timer);
   }
@@ -286,12 +288,12 @@ async function readBody(
   arm: () => void,
   signal: AbortSignal | undefined,
   idle: AbortSignal,
-  target: Target,
+  { target, redact }: DownloadOptions,
 ): Promise<number> {
   try {
     if (!isOk(response.status)) {
       const bytes = await readUpTo(response, MAX_BODY_BYTES, arm);
-      throw statusFailure({ status: response.status, headers: response.headers, bytes });
+      throw statusFailure({ status: response.status, headers: response.headers, bytes }, redact);
     }
     const declared = response.headers.get("content-length");
     if (declared !== null && Number(declared) > maxBytes) {

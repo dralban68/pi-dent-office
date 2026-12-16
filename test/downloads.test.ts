@@ -261,6 +261,24 @@ test("the tool error shows the access token and the download URL as [redacted]",
   );
 });
 
+test("secrets are redacted before the error message is cut", async (t) => {
+  const { o, cwd } = setup(t, {
+    [`GET ${GRAPH}/me/drive/items/i1`]: () =>
+      json({ error: { code: "Bad", message: `${"x".repeat(296)} access-1` } }, 400),
+  });
+  await assert.rejects(
+    call(
+      o,
+      { service: "sharepoint", action: "download_file", id: "i1" } as never,
+      false,
+      undefined,
+      undefined,
+      cwd,
+    ),
+    (error: Error) => !error.message.includes("acc") && error.message.endsWith(" [re…"),
+  );
+});
+
 test("sharepoint.download_file refuses a folder and an item without a download URL", async (t) => {
   const { o, cwd } = setup(t, {
     [`GET ${GRAPH}/me/drive/items/f1`]: () => json({ id: "f1", name: "F", folder: {} }),

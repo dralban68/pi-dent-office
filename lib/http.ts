@@ -168,13 +168,16 @@ function cut(text: string): string {
 }
 
 /** specs/office.md#requests: the failure for a status outside 200–299. */
-export function statusFailure(response: HttpResponse): RequestFailure {
+export function statusFailure(
+  response: HttpResponse,
+  redact: (text: string) => string = (text) => text,
+): RequestFailure {
   let detail = "";
   try {
     const body: unknown = JSON.parse(textOf(response));
     const error = isRecord(body) ? body.error : undefined;
     if (isRecord(error) && typeof error.code === "string" && typeof error.message === "string") {
-      detail = `: ${cleanLine(error.code)}: ${cut(cleanLine(error.message))}`;
+      detail = `: ${redact(cleanLine(error.code))}: ${cut(redact(cleanLine(error.message)))}`;
     }
   } catch {
     // A non-JSON error body has no detail; the status alone is the reason.

@@ -94,7 +94,7 @@ export class Graph {
       },
       this.#signal,
     );
-    if (!isOk(response.status)) throw statusFailure(response);
+    if (!isOk(response.status)) throw statusFailure(response, (text) => this.redact(text));
     return response;
   }
 
@@ -106,6 +106,7 @@ export class Graph {
       fetch: this.#fetch,
       url: inGraph ? `${GRAPH_ROOT}${source.graphPath}` : source.url,
       headers: inGraph ? { Authorization: `Bearer ${this.#token}` } : {},
+      redact: (text) => this.redact(text),
       signal: this.#signal,
       target,
     });
@@ -115,7 +116,7 @@ export class Graph {
   async download(url: string, maxBytes: number): Promise<HttpResponse> {
     this.#secrets.add(url);
     const response = await send(this.#fetch, { url, method: "GET" }, this.#signal, maxBytes);
-    if (!isOk(response.status)) throw statusFailure(response);
+    if (!isOk(response.status)) throw statusFailure(response, (text) => this.redact(text));
     return response;
   }
 }
