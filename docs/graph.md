@@ -41,5 +41,9 @@ come from. Read before changing an action or the sign-in.
 - `$search` on messages cannot be combined with `$orderby`.
 - Channel and chat message lists accept `$top` up to 50.
 - Simple upload (`PUT …:/content`) takes files up to 250 MB; the spec caps it at 4 MiB of text.
+- Message attachments: <https://learn.microsoft.com/graph/api/attachment-get>. `GET
+  /me/messages/{id}/attachments/{attachmentId}/$value` returns the raw bytes of a file attachment
+  (and MIME for an item attachment); `$select` keeps `contentBytes` out of the metadata. Attachments
+  of a message are at most 150 MB. Covered by `Mail.ReadWrite`.
 - A drive item's `@microsoft.graph.downloadUrl` is pre-authenticated and short-lived; it must be
   fetched without the `Authorization` header.

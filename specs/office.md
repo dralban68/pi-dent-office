@@ -11,7 +11,7 @@ Host API relied on: an extension registers a tool with a `name`, `label`, `descr
 parameter schema and an `execute` function, and a command with a name, a description and a
 handler that receives the text after the command name. `execute` receives the parameters, an
 abort signal, an update callback that shows a partial result in the UI, and a context that says
-whether the session has a UI (`hasUI`) and gives `notify`, which shows a message at a level
+whether the session has a UI (`hasUI`), gives the session's working directory (`cwd`), and gives `notify`, which shows a message at a level
 (`info`, `warning`, `error`) in the UI, and `confirm(title, message)`, which asks the user yes or
 no and resolves to a boolean. `execute` returns `content` (text for the model) and
 `details` (structured data). An error thrown by `execute` reaches the model as a tool error
@@ -29,34 +29,36 @@ and tenant ([token store](#token-store)).
 
 The extension MUST register exactly one tool, with `name` `Office` and `label` `Office`.
 
-| Parameter   | Type             | Meaning                                                                        |
-| ----------- | ---------------- | ------------------------------------------------------------------------------ |
-| `service`   | string           | A service                                                                      |
-| `account`   | string           | An account kind; default per [account choice](#account-choice)                 |
-| `action`    | string           | An action of [actions](#actions)                                               |
-| `id`        | string           | The id of a message, event or drive item                                       |
-| `query`     | string           | Search text                                                                    |
-| `folder`    | string           | A mail folder: a well-known name such as `inbox`, `sentitems`, or a folder id  |
-| `count`     | integer          | The most items to list, 1 to 50 inclusive; default 10                          |
-| `to`        | array of strings | Recipient email addresses                                                      |
-| `cc`        | array of strings | Copy recipient email addresses                                                 |
-| `subject`   | string           | A mail or event subject                                                        |
-| `body`      | string           | Plain text: a mail body, reply, chat or channel message, event body or comment |
-| `replyAll`  | boolean          | Reply to all recipients; default `false`                                       |
-| `start`     | string           | An ISO 8601 date-time                                                          |
-| `end`       | string           | An ISO 8601 date-time                                                          |
-| `timeZone`  | string           | The time zone of `start` and `end` for event writes; default `UTC`             |
-| `attendees` | array of strings | Attendee email addresses                                                       |
-| `location`  | string           | An event location                                                              |
-| `online`    | boolean          | Create the event as a Teams meeting; default `false`                           |
-| `response`  | string           | `accept`, `decline` or `tentative`                                             |
-| `teamId`    | string           | A team id                                                                      |
-| `channelId` | string           | A channel id                                                                   |
-| `chatId`    | string           | A chat id                                                                      |
-| `siteId`    | string           | A SharePoint site id                                                           |
-| `driveId`   | string           | A drive (document library) id                                                  |
-| `path`      | string           | A path inside a drive, relative to its root, `/`-separated                     |
-| `content`   | string           | The text of a file to upload                                                   |
+| Parameter      | Type             | Meaning                                                                                |
+| -------------- | ---------------- | -------------------------------------------------------------------------------------- |
+| `service`      | string           | A service                                                                              |
+| `account`      | string           | An account kind; default per [account choice](#account-choice)                         |
+| `action`       | string           | An action of [actions](#actions)                                                       |
+| `id`           | string           | The id of a message, event or drive item                                               |
+| `attachmentId` | string           | The id of a mail attachment                                                            |
+| `query`        | string           | Search text                                                                            |
+| `folder`       | string           | A mail folder: a well-known name such as `inbox`, `sentitems`, or a folder id          |
+| `count`        | integer          | The most items to list, 1 to 50 inclusive; default 10                                  |
+| `to`           | array of strings | Recipient email addresses                                                              |
+| `cc`           | array of strings | Copy recipient email addresses                                                         |
+| `subject`      | string           | A mail or event subject                                                                |
+| `body`         | string           | Plain text: a mail body, reply, chat or channel message, event body or comment         |
+| `replyAll`     | boolean          | Reply to all recipients; default `false`                                               |
+| `start`        | string           | An ISO 8601 date-time                                                                  |
+| `end`          | string           | An ISO 8601 date-time                                                                  |
+| `timeZone`     | string           | The time zone of `start` and `end` for event writes; default `UTC`                     |
+| `attendees`    | array of strings | Attendee email addresses                                                               |
+| `location`     | string           | An event location                                                                      |
+| `online`       | boolean          | Create the event as a Teams meeting; default `false`                                   |
+| `response`     | string           | `accept`, `decline` or `tentative`                                                     |
+| `teamId`       | string           | A team id                                                                              |
+| `channelId`    | string           | A channel id                                                                           |
+| `chatId`       | string           | A chat id                                                                              |
+| `siteId`       | string           | A SharePoint site id                                                                   |
+| `driveId`      | string           | A drive (document library) id                                                          |
+| `path`         | string           | A path inside a drive, relative to its root, `/`-separated                             |
+| `content`      | string           | The text of a file to upload                                                           |
+| `saveTo`       | string           | Where a download is saved, relative to the working directory ([downloads](#downloads)) |
 
 `service` and `action` are required; every other parameter is optional. The schema MUST declare
 `service`, `action`, `account` and `response` as string enumerations of the values above and
@@ -75,10 +77,13 @@ check is the tool error:
    naming the first missing one in the order of the action's row. A string is present when it is
    not empty after trimming (`content`: when it is not empty), an array when one of its elements is
    such a string, a boolean or number when it is given.
-5. No used parameter naming a path segment (`id`, `folder`, `teamId`, `channelId`, `chatId`,
+5. No used parameter naming a path segment (`id`, `attachmentId`, `folder`, `teamId`, `channelId`, `chatId`,
    `siteId`, `driveId`) is `.` or `..`, else `Office: <parameter> must not be . or ..`; no `/`-separated
    segment of `path` is `.` or `..`, else `Office: path must not contain . or .. segments`; for
-   `upload_file`, `path` has a non-empty segment, else `Office: path must name a file`.
+   `upload_file`, `path` has a non-empty segment, else `Office: path must name a file`; `saveTo`
+   does not start with `/`, `\` or a drive letter and colon (such as `C:`), and no segment of it,
+   split at `/` and `\`, is `.` or `..`, else
+   `Office: saveTo must be a relative path without . or .. segments`.
 6. `count`, when the action uses it, is an integer from 1 to 50, else
    `Office: count must be an integer from 1 to 50`.
 7. `start` and `end`, when the action uses them, are date-times [ISO 8601] of the form
@@ -149,17 +154,27 @@ percent-encoded as a URL path segment; a `path` is encoded segment by segment. L
 
 ### 3.1 Outlook {#outlook}
 
-| Action          | Requires                | Uses                       | Request                                                               |
-| --------------- | ----------------------- | -------------------------- | --------------------------------------------------------------------- |
-| `list_messages` |                         | `folder`, `query`, `count` | `GET /me/mailFolders/{folder}/messages`; `folder` defaults to `inbox` |
-| `get_message`   | `id`                    |                            | `GET /me/messages/{id}`                                               |
-| `send_message`  | `to`, `subject`, `body` | `cc`                       | `POST /me/sendMail`                                                   |
-| `reply_message` | `id`, `body`            | `replyAll`                 | `POST /me/messages/{id}/reply`, or `/replyAll` when `replyAll`        |
+| Action                | Requires                | Uses                       | Request                                                                |
+| --------------------- | ----------------------- | -------------------------- | ---------------------------------------------------------------------- |
+| `list_messages`       |                         | `folder`, `query`, `count` | `GET /me/mailFolders/{folder}/messages`; `folder` defaults to `inbox`  |
+| `get_message`         | `id`                    |                            | `GET /me/messages/{id}`                                                |
+| `send_message`        | `to`, `subject`, `body` | `cc`                       | `POST /me/sendMail`                                                    |
+| `reply_message`       | `id`, `body`            | `replyAll`                 | `POST /me/messages/{id}/reply`, or `/replyAll` when `replyAll`         |
+| `list_attachments`    | `id`                    | `count`                    | `GET /me/messages/{id}/attachments`                                    |
+| `download_attachment` | `id`, `attachmentId`    | `saveTo`                   | `GET /me/messages/{id}/attachments/{attachmentId}`, then its `/$value` |
 
 `list_messages` without `query` MUST order by `receivedDateTime desc`; with `query` it MUST send
 `$search` set to `query` in double quotes, with each `"` in it removed, and no `$orderby`. Message
 requests MUST send `Prefer: outlook.body-content-type="text"`. `send_message` MUST send the body
 as `contentType` `Text` and save the message to Sent Items.
+
+`list_attachments` and the first request of `download_attachment` MUST send `$select` set to
+`id,name,contentType,size,isInline`, so no attachment content is sent inline. An attachment's
+`type` is `file`, `item` or `link` for the `@odata.type` `#microsoft.graph.fileAttachment`,
+`#microsoft.graph.itemAttachment` and `#microsoft.graph.referenceAttachment`. `download_attachment`
+saves only a `file` attachment, as [downloads](#downloads) says; for any other it MUST send no
+second request and fail with `Office: outlook.download_attachment saves only file attachments; this one is <type>`,
+where `<type>` is the attachment's `type`, or `unknown`.
 
 ### 3.2 Calendar {#calendar}
 
@@ -201,13 +216,14 @@ Messages are sent with `contentType` `text`. `list_teams` and `list_channels` se
 `{drive}` is `/drives/{driveId}` when `driveId` is given, else `/sites/{siteId}/drive` when `siteId`
 is given, else `/me/drive` (the user's OneDrive).
 
-| Action        | Requires          | Uses                                 | Request                                                          |
-| ------------- | ----------------- | ------------------------------------ | ---------------------------------------------------------------- |
-| `search`      | `query`           | `count`                              | `POST /search/query` for entity type `driveItem`                 |
-| `list_sites`  |                   | `query`, `count`                     | `GET /sites?search={query}`; `query` defaults to `*`             |
-| `list_files`  |                   | `driveId`, `siteId`, `path`, `count` | `GET {drive}/root/children`, or `{drive}/root:/{path}:/children` |
-| `read_file`   | `id`              | `driveId`, `siteId`                  | `GET {drive}/items/{id}`, then its download URL                  |
-| `upload_file` | `path`, `content` | `driveId`, `siteId`                  | `PUT {drive}/root:/{path}:/content`                              |
+| Action          | Requires          | Uses                                 | Request                                                          |
+| --------------- | ----------------- | ------------------------------------ | ---------------------------------------------------------------- |
+| `search`        | `query`           | `count`                              | `POST /search/query` for entity type `driveItem`                 |
+| `list_sites`    |                   | `query`, `count`                     | `GET /sites?search={query}`; `query` defaults to `*`             |
+| `list_files`    |                   | `driveId`, `siteId`, `path`, `count` | `GET {drive}/root/children`, or `{drive}/root:/{path}:/children` |
+| `read_file`     | `id`              | `driveId`, `siteId`                  | `GET {drive}/items/{id}`, then its download URL                  |
+| `upload_file`   | `path`, `content` | `driveId`, `siteId`                  | `PUT {drive}/root:/{path}:/content`                              |
+| `download_file` | `id`              | `driveId`, `siteId`, `saveTo`        | `GET {drive}/items/{id}`, then its download URL                  |
 
 `read_file` MUST fetch the item's `@microsoft.graph.downloadUrl` without the `Authorization`
 header. It returns the content as text only when the item's size is at most 1048576 bytes and the
@@ -221,11 +237,53 @@ longer than 4194304 bytes in UTF-8. The text of `read_file` keeps its white spac
 are normalised to line feeds and invisible characters removed, then it is cut as a body is
 ([tool result](#result)).
 
+`download_file` saves the item as [downloads](#downloads) says, fetching its
+`@microsoft.graph.downloadUrl` without the `Authorization` header. A folder is the tool error
+`Office: sharepoint.download_file saves only files; this item is a folder`, and an item without a
+download URL `Office: sharepoint.download_file failed: the item has no download URL`; neither sends a
+second request.
+
+### 3.5 Downloads {#downloads}
+
+A download is `outlook.download_attachment` or `sharepoint.download_file`. It saves the bytes of an
+attachment or drive item, unchanged, to a new file under the call's working directory (`cwd`),
+and MUST NOT write anywhere else.
+
+The file name of a download is the item's `name` with invisible characters (as in
+[tool result](#result)) removed, each of `/ \ : * ? " < > |` replaced by `_`, white space and `.`
+removed from both ends, and cut at 200 UTF-16 code units (one unit less when the cut would split a
+surrogate pair); when that leaves it empty, it is `download`. The target is:
+
+- without `saveTo`, the file name in the working directory;
+- with a `saveTo` ending in `/` or `\`, or naming an existing directory, the file name in that
+  directory;
+- otherwise `saveTo` itself.
+
+`saveTo` is resolved against the working directory, `\` read as `/`. Missing directories of the target are created. After that, the target's directory, with
+symbolic links resolved, MUST lie inside the working directory with symbolic links resolved, else
+the tool error is `Office: saveTo must stay inside the working directory`. A download MUST NOT
+replace an existing file or follow a symbolic link at the target: when one exists, the tool error is
+`Office: <target> already exists; choose another saveTo`, where `<target>` is the target relative
+to the working directory, `/`-separated. These checks run after the item's metadata is fetched and
+before its content is.
+
+A download MUST stream the content to the file. Its limit is 268435456 bytes: an item whose
+metadata `size` exceeds it MUST NOT be fetched, and a download MUST be abandoned once more than that
+arrived; both are the tool error `Office: <service>.<action> failed: file exceeds 268435456 bytes`.
+The content request is aborted when 30 s pass with no bytes arriving, as a timeout
+([requests](#requests)). When a download fails or is cancelled after its file was created, the
+file MUST be removed.
+
+The result is a single item ([tool result](#result)): the attachment's or drive item's fields, then
+`saved`, the target relative to the working directory, `/`-separated, and `bytes`, the number of
+bytes saved. A download is not a write ([write confirmation](#write-confirmation)).
+
 ## 4. Requests and failures {#requests}
 
 Every Graph request MUST carry `Authorization: Bearer <access token>` and
 `User-Agent: pi-dent-office/<version>`, where `<version>` is the package's version. A request MUST
-be aborted after 30 s, and a response body read past 4194304 bytes MUST be abandoned. A status
+be aborted after 30 s, and a response body read past 4194304 bytes MUST be abandoned; the content
+request of a download follows [downloads](#downloads) instead. A status
 outside 200–299 is the tool error `Office: <service>.<action> failed: HTTP <status>`, followed by
 `: <code>: <message>` when the body's `error.code` and `error.message` are strings, with the
 message cut to 300 UTF-16 code units and `…` appended when cut. On 401 or 403 the error MUST also
@@ -351,6 +409,7 @@ joined by `, `. Then the action's output:
   `More items exist; raise count (at most 50) or narrow the query.` An empty list is the line
   `No items.`
 - A single item: its fields as in a list, then a blank line and its text body.
+- A download: as [downloads](#downloads) says.
 - A write: `Done.`, followed by the created item's `id` and `webUrl` or `webLink`, when Graph
   returns them.
 
@@ -483,6 +542,8 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 
 - Office documents (`.docx`, `.xlsx`, `.pptx`) are not converted to text by `read_file`.
 - Paging beyond 50 items is not offered.
+- Item and link attachments cannot be downloaded; neither can a file over 268435456 bytes.
+- A download is not resumed; an interrupted one starts again.
 - Logout does not revoke the refresh token at Microsoft.
 - Two pi processes writing the token store at once can lose one write; there is no file lock.
 - A command run without a UI has no channel to report its outcome.
