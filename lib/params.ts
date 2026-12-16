@@ -7,7 +7,14 @@ export const SERVICES = ["outlook", "calendar", "teams", "sharepoint"] as const;
 export type Service = (typeof SERVICES)[number];
 
 export const ACTIONS = {
-  outlook: ["list_messages", "get_message", "send_message", "reply_message"],
+  outlook: [
+    "list_messages",
+    "get_message",
+    "send_message",
+    "reply_message",
+    "list_attachments",
+    "download_attachment",
+  ],
   calendar: [
     "list_events",
     "get_event",
@@ -25,7 +32,7 @@ export const ACTIONS = {
     "list_chat_messages",
     "send_chat_message",
   ],
-  sharepoint: ["search", "list_sites", "list_files", "read_file", "upload_file"],
+  sharepoint: ["search", "list_sites", "list_files", "read_file", "upload_file", "download_file"],
 } as const satisfies Record<Service, readonly string[]>;
 
 export const ALL_ACTIONS: readonly string[] = [...new Set(Object.values(ACTIONS).flat())];
@@ -41,6 +48,11 @@ const USES: Readonly<
   "outlook.get_message": { requires: ["id"], uses: [] },
   "outlook.send_message": { requires: ["to", "subject", "body"], uses: ["cc"] },
   "outlook.reply_message": { requires: ["id", "body"], uses: ["replyAll"] },
+  "outlook.list_attachments": { requires: ["id"], uses: ["count"] },
+  "outlook.download_attachment": {
+    requires: ["id", "attachmentId"],
+    uses: ["saveTo"],
+  },
   "calendar.list_events": { requires: [], uses: ["start", "end", "count"] },
   "calendar.get_event": { requires: ["id"], uses: [] },
   "calendar.create_event": {
@@ -65,6 +77,10 @@ const USES: Readonly<
   "sharepoint.list_files": { requires: [], uses: ["driveId", "siteId", "path", "count"] },
   "sharepoint.read_file": { requires: ["id"], uses: ["driveId", "siteId"] },
   "sharepoint.upload_file": { requires: ["path", "content"], uses: ["driveId", "siteId"] },
+  "sharepoint.download_file": {
+    requires: ["id"],
+    uses: ["driveId", "siteId", "saveTo"],
+  },
 };
 
 /** The fields whose change `update_event` needs at least one of. */
@@ -80,6 +96,7 @@ export function workOnly(service: string, action: string): boolean {
 /** The parameters in schema order, `service`, `action` and `account` excepted. */
 export const PARAMETERS = [
   "id",
+  "attachmentId",
   "query",
   "folder",
   "count",
@@ -102,6 +119,7 @@ export const PARAMETERS = [
   "driveId",
   "path",
   "content",
+  "saveTo",
 ] as const;
 
 export interface OfficeParams {
@@ -109,6 +127,7 @@ export interface OfficeParams {
   readonly account?: string | undefined;
   readonly action: string;
   readonly id?: string | undefined;
+  readonly attachmentId?: string | undefined;
   readonly query?: string | undefined;
   readonly folder?: string | undefined;
   readonly count?: number | undefined;
@@ -131,10 +150,12 @@ export interface OfficeParams {
   readonly driveId?: string | undefined;
   readonly path?: string | undefined;
   readonly content?: string | undefined;
+  readonly saveTo?: string | undefined;
 }
 
 const STRING_KEYS = [
   "id",
+  "attachmentId",
   "query",
   "folder",
   "subject",
@@ -151,6 +172,7 @@ const STRING_KEYS = [
   "driveId",
   "path",
   "content",
+  "saveTo",
 ] as const;
 type StringKey = (typeof STRING_KEYS)[number];
 const ARRAY_KEYS = ["to", "cc", "attendees"] as const;
@@ -158,6 +180,7 @@ type ArrayKey = (typeof ARRAY_KEYS)[number];
 /** Parameters that name a Graph path segment, so `.` and `..` would move the request. */
 const SEGMENT_KEYS = [
   "id",
+  "attachmentId",
   "folder",
   "teamId",
   "channelId",
@@ -289,6 +312,13 @@ export function validate(params: OfficeParams): Input {
     }
     if (action === "upload_file" && segments.length === 0) {
       throw new OfficeError("Office: path must name a file");
+    }
+  }
+  if (strings.saveTo !== undefined) {
+    const saveTo = strings.saveTo;
+    const segments = saveTo.split(/[/\\]/);
+    if (/^([A-Za-z]:|[/\\])/.test(saveTo) || segments.some((part) => isDotSegment(part))) {
+      throw new OfficeError("Office: saveTo must be a relative path without . or .. segments");
     }
   }
   const count = uses("count") ? params.count : undefined;

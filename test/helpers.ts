@@ -87,11 +87,12 @@ export interface Notice {
   readonly level: string;
 }
 
-export function context(hasUI = false) {
+export function context(hasUI = false, cwd = process.cwd()) {
   const notices: Notice[] = [];
   const updates: string[] = [];
   const ctx: CallContext = {
     hasUI,
+    cwd,
     notify: (message, level) => notices.push({ message, level }),
     update: (text) => updates.push(text),
   };
@@ -117,13 +118,14 @@ export function office(home: string, routes: Record<string, Reply>, config: Offi
   return { ...instance, requests: fake.requests };
 }
 
-/** Calls the tool's execute with a context of `hasUI`. */
+/** Calls the tool's execute with a context of `hasUI`, working directory `cwd`. */
 export async function call(
   instance: ReturnType<typeof office>,
   params: OfficeParams,
   hasUI = false,
   signal?: AbortSignal,
   confirm?: (title: string, message: string) => Promise<boolean>,
+  cwd = process.cwd(),
 ) {
   const notices: Notice[] = [];
   const updates: string[] = [];
@@ -134,6 +136,7 @@ export async function call(
     (partial) => updates.push(textOf(partial)),
     {
       hasUI,
+      cwd,
       ui: {
         notify: (message: string, level: string) => notices.push({ message, level }),
         confirm: confirm ?? (async () => false),

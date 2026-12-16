@@ -15,7 +15,7 @@ test("service and action are checked first, in order", () => {
   );
   fails(
     { service: "outlook", action: "list_events" },
-    "Office: outlook has no action list_events; use one of list_messages, get_message, send_message, reply_message",
+    "Office: outlook has no action list_events; use one of list_messages, get_message, send_message, reply_message, list_attachments, download_attachment",
   );
 });
 
@@ -86,6 +86,72 @@ test("dot segments are refused for segment parameters and path", () => {
     { service: "outlook", action: "list_messages", folder: "." },
     "Office: folder must not be . or ..",
   );
+});
+
+test("attachmentId is required and must not be a dot segment", () => {
+  fails(
+    { service: "outlook", action: "list_attachments" },
+    "Office: outlook.list_attachments requires id",
+  );
+  fails(
+    { service: "outlook", action: "download_attachment", id: "m" },
+    "Office: outlook.download_attachment requires attachmentId",
+  );
+  fails(
+    { service: "outlook", action: "download_attachment", id: "m", attachmentId: ".." },
+    "Office: attachmentId must not be . or ..",
+  );
+});
+
+test("saveTo is a relative path without . or .. segments", () => {
+  const download = {
+    service: "outlook",
+    action: "download_attachment",
+    id: "m",
+    attachmentId: "a",
+  };
+  for (const saveTo of ["/abs", "\\abs", "C:x", "a/../b", "a\\..\\b", "."]) {
+    fails(
+      { ...download, saveTo },
+      "Office: saveTo must be a relative path without . or .. segments",
+    );
+  }
+  for (const saveTo of ["docs/", "a b.pdf", "x/y.pdf"]) {
+    assert.equal(validate({ ...download, saveTo }).saveTo, saveTo);
+  }
+  const sp = { service: "sharepoint", action: "download_file", id: "i1" };
+  fails(
+    { ...sp, saveTo: "/abs" },
+    "Office: saveTo must be a relative path without . or .. segments",
+  );
+  assert.equal(validate({ ...sp, saveTo: "docs/" }).saveTo, "docs/");
+});
+
+test("saveTo is trimmed before the check and use", () => {
+  const input = validate({
+    service: "outlook",
+    action: "download_attachment",
+    id: "m",
+    attachmentId: "a",
+    saveTo: "  docs/  ",
+  });
+  assert.equal(input.saveTo, "docs/");
+  fails(
+    {
+      service: "outlook",
+      action: "download_attachment",
+      id: "m",
+      attachmentId: "a",
+      saveTo: " /abs ",
+    },
+    "Office: saveTo must be a relative path without . or .. segments",
+  );
+});
+
+test("saveTo is ignored by actions that do not use it, in registration order", () => {
+  const input = validate({ ...get, id: "m", query: "q", saveTo: "/abs", attachmentId: "a" });
+  assert.deepEqual(input.ignored, ["attachmentId", "query", "saveTo"]);
+  assert.equal(input.saveTo, undefined);
 });
 
 test("path: no . or .. segments, and upload_file needs a file name", () => {
