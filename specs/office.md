@@ -342,11 +342,15 @@ call that started it ends, and MUST stop when it ends or at `/office logout`.
 When a call needs a device sign-in:
 
 - With a UI, the tool MUST show the prompt through `notify` at level `info` and as a partial result,
-  then wait for the sign-in. An aborted signal ends the wait with `Office: cancelled`; polling goes
-  on.
+  then end at once, without waiting for the sign-in, with the tool error of the prompt followed by
+  ` Then call Office again.`, so the turn goes on while the user signs in.
 - Without a UI, the tool error is the prompt followed by ` Then call Office again.`; when the
   previous device sign-in of the kind failed without a caller, the error is that failure's text, a
   line feed, then this.
+
+`/office login` ([command](#command)) and the library's login function show the prompt through
+`notify` at level `info`, then wait for the sign-in; an aborted signal ends that wait with
+`Office: cancelled`, and polling goes on.
 
 A failed request while polling (a timeout, a network error, any 5xx status with or without an
 `error` string, an `error` of `temporarily_unavailable`, or a body that is not JSON) does not end
@@ -360,8 +364,8 @@ per [sign-in errors](#sign-in-errors). A device sign-in stopped by `/office logo
 is 900 and `interval` 5. A call that joins a running device sign-in shows the prompt with `<m>`
 computed from the time left, rounded up.
 
-A device sign-in has no caller when its starter has stopped waiting: a call without a UI that has
-returned, or a call with a UI whose signal was aborted. When the starter had a UI, the starter's
+A device sign-in has no caller when its starter has stopped waiting: a tool call that has
+returned, or a login whose signal was aborted. When the starter had a UI, the starter's
 `notify` shows the outcome: `Office: <kind> account signed in as <username>` at level `info`, or the
 error at level `error`. When the starter had no UI and the sign-in failed, the failure goes to the
 next call needing a sign-in of that kind: without a UI, as the tool error of the bullet above; with
