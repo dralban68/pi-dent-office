@@ -4,6 +4,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -51,7 +52,19 @@ function fakeFetch(reply: (init: RequestInit) => Response): {
 test("fileName removes separators, controls and invisible characters", () => {
   assert.equal(fileName('a/b\\c:d*e?f"g<h>i|j'), "a_b_c_d_e_f_g_h_i_j");
   assert.equal(fileName("a\u0001b\u200Bc\uFE0Fd"), "abcd");
-  assert.equal(fileName("a\tb"), "a\tb");
+  assert.equal(fileName("a\tb\nc\rd"), "abcd");
+});
+
+test("fileName prefixes a Windows device name with an underscore", () => {
+  assert.equal(fileName("nul.txt"), "_nul.txt");
+  assert.equal(fileName("Com1"), "_Com1");
+  assert.equal(fileName("CON"), "_CON");
+  assert.equal(fileName("lpt9.log"), "_lpt9.log");
+  assert.equal(fileName("COM0"), "_COM0");
+  assert.equal(fileName("aux"), "_aux");
+  assert.equal(fileName("console.txt"), "console.txt");
+  assert.equal(fileName("com10"), "com10");
+  assert.equal(fileName("null.txt"), "null.txt");
 });
 
 test("fileName strips white space and dots from both ends", () => {
@@ -103,6 +116,32 @@ test("resolveTarget creates missing directories of a nested file", async (t) => 
   const target = await resolveTarget(cwd, "x/y/z.txt", "ignored");
   assert.equal(target.absolute, join(cwd, "x", "y", "z.txt"));
   assert.ok(existsSync(join(cwd, "x", "y")));
+});
+
+test("resolveTarget accepts a working-directory child named ..foo", async (t) => {
+  const cwd = tempDir(t);
+  mkdirSync(join(cwd, "..foo"));
+  const target = await resolveTarget(cwd, "..foo/", "a.txt");
+  assert.equal(target.absolute, join(cwd, "..foo", "a.txt"));
+  assert.equal(target.relative, "..foo/a.txt");
+});
+
+test("resolveTarget turns a NUL byte in the path into a cannot save error", async (t) => {
+  const cwd = tempDir(t);
+  await assert.rejects(
+    resolveTarget(cwd, "bad\u0000name.txt", "f"),
+    (error: unknown) =>
+      error instanceof OfficeError && error.message.startsWith("Office: cannot save bad"),
+  );
+});
+
+test("resolveTarget turns an over-long name into a cannot save error", async (t) => {
+  const cwd = tempDir(t);
+  // Why: a name longer than the filesystem's single-component limit; the bytes exceed 255 here.
+  const saveTo = "é".repeat(256);
+  await assert.rejects(resolveTarget(cwd, saveTo, "f.txt"), {
+    message: `Office: cannot save ${saveTo}: ENAMETOOLONG`,
+  });
 });
 
 test("resolveTarget reads a backslash as a separator", async (t) => {
@@ -262,6 +301,91 @@ test("saveDownload cancelled by the caller throws Cancelled and removes the file
   );
   setTimeout(() => controller.abort(), 10);
   await assert.rejects(pending, Cancelled);
+  assert.equal(existsSync(target.absolute), false);
+});
+
+test("saveDownload keeps a replacement file when the target is swapped mid-stream", async (t) => {
+  const cwd = tempDir(t);
+  const target = await resolveTarget(cwd, undefined, "a.txt");
+  const { fetch } = fakeFetch(
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode("abc"));
+            setTimeout(() => {
+              renameSync(target.absolute, join(cwd, "moved.txt"));
+              writeFileSync(target.absolute, "replacement");
+              stream.error(new Error("swapped"));
+            }, 0);
+          },
+        }),
+      ),
+  );
+  await assert.rejects(
+    saveDownload({ fetch, url: "https://x", headers: {}, signal: undefined, target }),
+    (error: unknown) => error instanceof RequestFailure && error.message.includes("swapped"),
+  );
+  assert.equal(readFileSync(join(cwd, "moved.txt"), "utf8"), "abc");
+  assert.equal(readFileSync(target.absolute, "utf8"), "replacement");
+});
+
+test("saveDownload throws Cancelled when the caller aborts after the body was fully read", async (t) => {
+  const cwd = tempDir(t);
+  const target = await resolveTarget(cwd, undefined, "a.txt");
+  const controller = new AbortController();
+  const { fetch } = fakeFetch(
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode("abc"));
+            controller.abort();
+            stream.close();
+          },
+        }),
+      ),
+  );
+  await assert.rejects(
+    saveDownload({ fetch, url: "https://x", headers: {}, signal: controller.signal, target }),
+    Cancelled,
+  );
+  assert.equal(existsSync(target.absolute), false);
+});
+
+test("saveDownload's failure body reader stays alive while chunks keep arriving", async (t) => {
+  const cwd = tempDir(t);
+  const target = await resolveTarget(cwd, undefined, "a.txt");
+  let interval: ReturnType<typeof setInterval> | undefined;
+  const { fetch } = fakeFetch(
+    () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(stream) {
+            let sent = 0;
+            interval = setInterval(() => {
+              sent += 10;
+              stream.enqueue(new TextEncoder().encode("x".repeat(10)));
+              if (sent >= 60) {
+                clearInterval(interval);
+                stream.close();
+              }
+            }, 30);
+          },
+          cancel() {
+            if (interval !== undefined) clearInterval(interval);
+          },
+        }),
+        { status: 404 },
+      ),
+  );
+  await assert.rejects(
+    saveDownload(
+      { fetch, url: "https://x", headers: {}, signal: undefined, target },
+      { idleMs: 50 },
+    ),
+    (error: unknown) => error instanceof RequestFailure && error.message.startsWith("HTTP 404"),
+  );
   assert.equal(existsSync(target.absolute), false);
 });
 

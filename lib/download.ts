@@ -1,7 +1,8 @@
 /** Downloads to the working directory (specs/office.md#downloads). */
 
+import type { Stats } from "node:fs";
 import { lstat, mkdir, open, realpath, rm, stat, type FileHandle } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import {
   Cancelled,
@@ -21,15 +22,22 @@ export const MAX_DOWNLOAD_BYTES = 268_435_456;
 const NAME_CHARS = 200;
 const UNSAFE = /[/\\:*?"<>|]/g;
 const EDGES = /^[\p{White_Space}.]+|[\p{White_Space}.]+$/gu;
+// Why: removeInvisible keeps tab and line feed; a download's name removes them too (specs/office.md#downloads).
+const TAB_LF = /[\t\n]/g;
+const DEVICE = /^(?:CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])$/i;
 
 /** specs/office.md#downloads: the file name of a download. */
 export function fileName(name: string): string {
-  const safe = removeInvisible(name).replace(UNSAFE, "_").replace(EDGES, "");
+  let safe = removeInvisible(name).replace(TAB_LF, "").replace(UNSAFE, "_").replace(EDGES, "");
   if (safe === "") return "download";
-  if (safe.length <= NAME_CHARS) return safe;
-  const code = safe.charCodeAt(NAME_CHARS - 1);
-  const end = code >= 0xd800 && code <= 0xdbff ? NAME_CHARS - 1 : NAME_CHARS;
-  return safe.slice(0, end);
+  if (safe.length > NAME_CHARS) {
+    const code = safe.charCodeAt(NAME_CHARS - 1);
+    const end = code >= 0xd800 && code <= 0xdbff ? NAME_CHARS - 1 : NAME_CHARS;
+    safe = safe.slice(0, end);
+  }
+  const dot = safe.indexOf(".");
+  const stem = dot === -1 ? safe : safe.slice(0, dot);
+  return DEVICE.test(stem) ? `_${safe}` : safe;
 }
 
 export interface Target {
@@ -58,7 +66,8 @@ function isAbsent(error: unknown): boolean {
 }
 
 function isInside(path: string, root: string): boolean {
-  return path === root || path.startsWith(root + sep);
+  const rel = relative(root, path);
+  return rel === "" || (!isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`));
 }
 
 /** The directory of the target, walked up to its nearest existing entry, must resolve inside `root`. */
@@ -115,30 +124,29 @@ export async function resolveTarget(
   const base = resolve(cwd);
   const file = fileName(name);
   const path = saveTo?.replace(/\\/g, "/");
-  let target: string;
-  if (path === undefined) {
-    target = join(base, file);
-  } else if (path.endsWith("/") || (await isExistingDirectory(join(base, path)))) {
-    target = join(base, path, file);
-  } else {
-    target = join(base, path);
-  }
-  const directory = dirname(target);
-  const relativeTarget = relative(base, target).split(sep).join("/");
-
-  const realBase = await realpath(base);
-  await checkNearestAncestor(directory, realBase);
+  // Why: join cannot fail on strings alone, so the reported target is known before any filesystem error.
+  let relativeTarget = relative(base, join(base, path ?? file))
+    .split(sep)
+    .join("/");
   try {
+    const target =
+      path === undefined || path.endsWith("/") || (await isExistingDirectory(join(base, path)))
+        ? join(base, path ?? "", file)
+        : join(base, path);
+    const directory = dirname(target);
+    relativeTarget = relative(base, target).split(sep).join("/");
+    const realBase = await realpath(base);
+    await checkNearestAncestor(directory, realBase);
     await mkdir(directory, { recursive: true });
+    if (!isInside(await realpath(directory), realBase)) throw new OfficeError(OUTSIDE);
+    if (await exists(target)) {
+      throw new OfficeError(`Office: ${relativeTarget} already exists; choose another saveTo`);
+    }
+    return { absolute: target, relative: relativeTarget };
   } catch (error) {
+    if (error instanceof OfficeError) throw error;
     throw cannotSave(relativeTarget, error);
   }
-  if (!isInside(await realpath(directory), realBase)) throw new OfficeError(OUTSIDE);
-
-  if (await exists(target)) {
-    throw new OfficeError(`Office: ${relativeTarget} already exists; choose another saveTo`);
-  }
-  return { absolute: target, relative: relativeTarget };
 }
 
 export interface DownloadOptions {
@@ -158,38 +166,85 @@ export interface DownloadLimits {
 const TOO_LARGE = `file exceeds ${MAX_DOWNLOAD_BYTES} bytes`;
 const TIMED_OUT = `timed out after ${REQUEST_TIMEOUT_MS / 1000} s`;
 
+/** Whether the caller's signal has aborted (a fresh read defeats control-flow narrowing). */
+function aborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted === true;
+}
+
 /** Creates the target exclusively, GETs the url, streams the body into it; returns the byte count. */
 export async function saveDownload(
   options: DownloadOptions,
   limits: DownloadLimits = {},
 ): Promise<number> {
   const { signal, target } = options;
-  if (signal?.aborted === true) throw new Cancelled();
+  if (aborted(signal)) throw new Cancelled();
   const idleMs = limits.idleMs ?? REQUEST_TIMEOUT_MS;
   const maxBytes = limits.maxBytes ?? MAX_DOWNLOAD_BYTES;
 
-  let handle: FileHandle;
+  const handle = await openExclusive(target);
+  let owned: Owned;
   try {
-    handle = await open(target.absolute, "wx");
+    const before = await handle.stat();
+    owned = { dev: before.dev, ino: before.ino };
+  } catch (error) {
+    await handle.close();
+    await rm(target.absolute, { force: true });
+    throw cannotSave(target.relative, error);
+  }
+
+  let failure: { readonly error: unknown } | undefined;
+  let bytes = 0;
+  try {
+    bytes = await transfer(options, idleMs, maxBytes, handle);
+  } catch (error) {
+    failure = { error };
+  }
+  let closeError: unknown;
+  try {
+    await handle.close();
+  } catch (error) {
+    closeError = error;
+  }
+  // Why: the first failure is the one to report; the close error only decides a transfer that succeeded.
+  if (failure === undefined) {
+    if (closeError !== undefined) failure = { error: cannotSave(target.relative, closeError) };
+    else if (aborted(signal)) failure = { error: new Cancelled() };
+  }
+  if (failure !== undefined) {
+    await removeOwned(target, owned);
+    throw failure.error;
+  }
+  return bytes;
+}
+
+/** The identity of the file this call created (specs/office.md#downloads). */
+interface Owned {
+  readonly dev: number;
+  readonly ino: number;
+}
+
+async function openExclusive(target: Target): Promise<FileHandle> {
+  try {
+    return await open(target.absolute, "wx");
   } catch (error) {
     if (errorCode(error) === "EEXIST") {
       throw new OfficeError(`Office: ${target.relative} already exists; choose another saveTo`);
     }
     throw cannotSave(target.relative, error);
   }
+}
 
-  let done = false;
+/** specs/office.md#downloads: the file is removed only while the target still is the file this call created. */
+async function removeOwned(target: Target, owned: Owned): Promise<void> {
+  let info: Stats;
   try {
-    const total = await transfer(options, idleMs, maxBytes, handle);
-    done = true;
-    return total;
-  } finally {
-    try {
-      await handle.close();
-    } finally {
-      if (!done) await rm(target.absolute, { force: true });
-    }
+    info = await lstat(target.absolute);
+  } catch (error) {
+    if (isAbsent(error)) return;
+    throw error;
   }
+  if (info.dev !== owned.dev || info.ino !== owned.ino) return;
+  await rm(target.absolute, { force: true });
 }
 
 async function transfer(
@@ -235,7 +290,7 @@ async function readBody(
 ): Promise<number> {
   try {
     if (!isOk(response.status)) {
-      const bytes = await readUpTo(response, MAX_BODY_BYTES);
+      const bytes = await readUpTo(response, MAX_BODY_BYTES, arm);
       throw statusFailure({ status: response.status, headers: response.headers, bytes });
     }
     const declared = response.headers.get("content-length");
@@ -277,7 +332,7 @@ async function writeAll(handle: FileHandle, chunk: Uint8Array): Promise<void> {
 }
 
 /** Reads the body up to `limit` bytes; the rest is not needed for the failure's reason. */
-async function readUpTo(response: Response, limit: number): Promise<Uint8Array> {
+async function readUpTo(response: Response, limit: number, arm: () => void): Promise<Uint8Array> {
   if (response.body === null) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -285,6 +340,7 @@ async function readUpTo(response: Response, limit: number): Promise<Uint8Array> 
   while (total < limit) {
     const { done, value } = await reader.read();
     if (done) break;
+    arm();
     const kept = value.subarray(0, limit - total);
     chunks.push(kept);
     total += kept.byteLength;
