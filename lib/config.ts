@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { parseTree, type Node, type ParseError } from "jsonc-parser";
 
 const ROOT_KEY = "office";
@@ -82,12 +82,12 @@ export interface ConfigDependencies {
 }
 
 /**
- * The pi-dent directory (specs/office.md#test-seam): `PI_DENT_DIR` as given when set with a
- * non-whitespace character, else `<homeDir>/.pi/pi-dent`.
+ * The pi-dent directory (specs/office.md#test-seam): `PI_DENT_DIR`, untrimmed and made absolute
+ * against the process working directory, when it has a non-whitespace character, else `<homeDir>/.pi/pi-dent`.
  */
 export function piDentDir(env: Environment, homeDir: string): string {
   const set = env.PI_DENT_DIR;
-  return set !== undefined && /\S/.test(set) ? set : join(homeDir, ".pi", "pi-dent");
+  return set !== undefined && /\S/.test(set) ? resolve(set) : join(homeDir, ".pi", "pi-dent");
 }
 
 export function layerPaths(

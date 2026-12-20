@@ -145,7 +145,9 @@ The library MUST provide a factory that builds the tool and the command from the
 
 Every request MUST go through `fetch`. The pi-dent directory is resolved as pi-dent-agent
 `specs/config-file.md#pi-dent-dir` specifies, reading `PI_DENT_DIR` from `env` and taking `~` to be
-`homeDir`, each time a path is resolved from it. `index.ts` MUST
+`homeDir`, each time a path is resolved from it: a value with a non-whitespace character is used
+untrimmed, a relative one made absolute against the process working directory, never the `cwd`
+the configuration is read for. `index.ts` MUST
 call the factory with no option.
 
 ## 3. Actions {#actions}

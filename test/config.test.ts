@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   DEFAULT_CLIENT_ID,
@@ -38,7 +38,22 @@ test("defaults: the Graph CLI client; work on organizations, personal on consume
 
 test("piDentDir: PI_DENT_DIR is used as given when it has a non-whitespace character", () => {
   assert.equal(piDentDir({ PI_DENT_DIR: "/x/y" }, "/h"), "/x/y");
-  assert.equal(piDentDir({ PI_DENT_DIR: " /x " }, "/h"), " /x ");
+  assert.equal(piDentDir({ PI_DENT_DIR: " /x " }, "/h"), resolve(" /x "));
+});
+
+test("piDentDir: a relative PI_DENT_DIR resolves against the process working directory", () => {
+  assert.equal(piDentDir({ PI_DENT_DIR: "rel/d" }, "/h"), join(process.cwd(), "rel", "d"));
+  const read: string[] = [];
+  loadOfficeConfig({
+    cwd: "/p",
+    homeDir: "/h",
+    env: { PI_DENT_DIR: "rel" },
+    readFile: (path) => {
+      read.push(path);
+      return undefined;
+    },
+  });
+  assert.equal(read[0], join(process.cwd(), "rel", "pi-dent.conf"));
 });
 
 test("piDentDir: unset, empty or whitespace-only PI_DENT_DIR is <home>/.pi/pi-dent", () => {
