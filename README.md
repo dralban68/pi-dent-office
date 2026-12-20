@@ -32,7 +32,7 @@ Microsoft Graph: Outlook mail, the calendar, Teams chats and channels, and Share
 - **Sign-in with a device code.** The first call (or `/office login`) shows a code and the URL
   `https://microsoft.com/devicelogin`; sign in there in any browser. With a UI the call waits;
   without one, the tool error carries the code for the agent to relay, and the next call proceeds
-  once you signed in. Tokens are kept in `~/.pi/pi-dent/office/tokens.json` (mode `0600`) and
+  once you signed in. Tokens are kept in `~/.pi/pi-dent/office/tokens.json` (`$PI_DENT_DIR/office/tokens.json` when `PI_DENT_DIR` is set) (mode `0600`) and
   refreshed automatically.
 - **Untrusted text.** Mail, chat and file contents are reduced to plain text with invisible
   characters removed, and long bodies are cut.
@@ -49,7 +49,7 @@ Then `/office login work` or `/office login personal` (or both), `/office status
 `/office logout work|personal`. No app registration is needed: the
 default client is Microsoft's public "Microsoft Graph Command Line Tools" app. To use your own app
 registration (a public client with the device code flow allowed), or a specific tenant, set them
-in `pi-dent.conf` (`~/.pi/pi-dent/`, or `.pi/pi-dent/` in a project) or in
+in `pi-dent.conf` (`~/.pi/pi-dent/` or `$PI_DENT_DIR`, or `.pi/pi-dent/` in a project) or in
 `PI_DENT_OFFICE_WORK_CLIENT_ID`, `PI_DENT_OFFICE_WORK_TENANT`, `PI_DENT_OFFICE_PERSONAL_CLIENT_ID`
 and `PI_DENT_OFFICE_ACCOUNT` (the default kind). Each kind can use its own app registration:
 `office.work` and `office.personal` each take a `clientId` and `scopes` (`work` also a `tenant`),

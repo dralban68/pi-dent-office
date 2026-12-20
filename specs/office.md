@@ -143,7 +143,9 @@ The library MUST provide a factory that builds the tool and the command from the
 | `homeDir` | an absolute path                         | the user's home directory |
 | `env`     | a map of environment variable names      | the process environment   |
 
-Every request MUST go through `fetch`; the token store lives under `homeDir`. `index.ts` MUST
+Every request MUST go through `fetch`. The pi-dent directory is resolved as pi-dent-agent
+`specs/config-file.md#pi-dent-dir` specifies, reading `PI_DENT_DIR` from `env` and taking `~` to be
+`homeDir`, each time a path is resolved from it. `index.ts` MUST
 call the factory with no option.
 
 ## 3. Actions {#actions}
@@ -395,7 +397,8 @@ Every sign-in failure is a tool error starting `Office: sign-in failed: `, follo
 
 ### 5.4 Token store {#token-store}
 
-The token store is the file `<home>/.pi/pi-dent/office/tokens.json`: a JSON object
+The token store is the file `<pi-dent directory>/office/tokens.json` (see
+[test seam](#test-seam)): a JSON object
 `{ "version": 1, "accounts": [...] }`, one account per client ID and tenant, each with the fields
 `clientId`, `tenant`, `username`, `accessToken`, `refreshToken` and `expiresAt` (ms since the Unix
 epoch). Accounts of both kinds are kept side by side. The extension MUST create the directory with mode `0700` and write the file with mode
@@ -466,7 +469,8 @@ through `notify`; failures at level `error` with the tool's error text.
 ## 8. Configuration {#configuration}
 
 The extension reads the root key `office` of pi-dent's `pi-dent.conf`, global and project layers,
-as pi-dent-agent `specs/config-file.md` specifies, once per extension instance at its
+as pi-dent-agent `specs/config-file.md` specifies, the global layer being
+`<pi-dent directory>/pi-dent.conf` (see [test seam](#test-seam)), once per extension instance at its
 first `session_start` or first call.
 
 | Key                        | Type                 | Default                                                                          |
