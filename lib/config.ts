@@ -81,9 +81,21 @@ export interface ConfigDependencies {
   readonly readFile?: (path: string) => string | undefined;
 }
 
-export function layerPaths(cwd: string, homeDir: string): { global: string; project: string } {
+/**
+ * The pi-dent directory (specs/office.md#test-seam): `PI_DENT_DIR` as given when set with a
+ * non-whitespace character, else `<homeDir>/.pi/pi-dent`.
+ */
+export function piDentDir(env: Environment, homeDir: string): string {
+  const set = env.PI_DENT_DIR;
+  return set !== undefined && /\S/.test(set) ? set : join(homeDir, ".pi", "pi-dent");
+}
+
+export function layerPaths(
+  cwd: string,
+  piDentDirPath: string,
+): { global: string; project: string } {
   return {
-    global: join(homeDir, ".pi", "pi-dent", "pi-dent.conf"),
+    global: join(piDentDirPath, "pi-dent.conf"),
     project: join(cwd, ".pi", "pi-dent", "pi-dent.conf"),
   };
 }
@@ -418,7 +430,7 @@ export function loadOfficeConfig(dependencies: ConfigDependencies): OfficeConfig
   const homeDir = dependencies.homeDir ?? homedir();
   const env = dependencies.env ?? process.env;
   const readFile = dependencies.readFile ?? readText;
-  const paths = layerPaths(dependencies.cwd, homeDir);
+  const paths = layerPaths(dependencies.cwd, piDentDir(env, homeDir));
   const layerOf = (path: string): ConfigLayer | undefined => {
     const text = readFile(path);
     return text === undefined ? undefined : parseLayer(path, text, dependencies.cwd, env);

@@ -78,8 +78,13 @@ export function account(overrides: Partial<Account> = {}): Account {
   };
 }
 
+/** The pi-dent directory of `home` when PI_DENT_DIR is unset (specs/office.md#test-seam). */
+export function piDentDirOf(home: string): string {
+  return join(home, ".pi", "pi-dent");
+}
+
 export function signIn(home: string, overrides: Partial<Account> = {}): void {
-  writeStore(storePath(home), [account(overrides)]);
+  writeStore(storePath(piDentDirOf(home)), [account(overrides)]);
 }
 
 export interface Notice {
@@ -112,6 +117,7 @@ export function office(home: string, routes: Record<string, Reply>, config: Offi
       await new Promise((resolve) => setImmediate(resolve));
     },
     homeDir: home,
+    env: {},
     config,
     nonce: () => NONCE,
   });

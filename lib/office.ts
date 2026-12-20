@@ -8,6 +8,7 @@ import {
   ACCOUNT_KINDS,
   isAccountKind,
   loadOfficeConfig,
+  piDentDir,
   type AccountKind,
   type Environment,
   type OfficeConfig,
@@ -47,7 +48,7 @@ export function createOffice(options: OfficeOptions = {}) {
     fetch,
     now,
     sleep: options.sleep ?? ((ms, signal) => delay(ms, undefined, { signal })),
-    homeDir,
+    piDentDir: () => piDentDir(options.env ?? process.env, homeDir),
     config: loadConfig,
   });
   const tool = createOfficeTool({

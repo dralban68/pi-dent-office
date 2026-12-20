@@ -15,8 +15,9 @@ export interface Account {
   readonly expiresAt: number;
 }
 
-export function storePath(homeDir: string): string {
-  return join(homeDir, ".pi", "pi-dent", "office", "tokens.json");
+/** The token store under the pi-dent directory (specs/office.md#token-store). */
+export function storePath(piDentDirPath: string): string {
+  return join(piDentDirPath, "office", "tokens.json");
 }
 
 function isAccount(value: unknown): value is Account {

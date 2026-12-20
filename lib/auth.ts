@@ -35,7 +35,7 @@ export interface AuthOptions {
   readonly fetch: FetchFunction;
   readonly now: () => number;
   readonly sleep: Sleep;
-  readonly homeDir: string;
+  readonly piDentDir: () => string;
   readonly config: () => OfficeConfig;
 }
 
@@ -135,7 +135,7 @@ export class Auth {
   }
 
   get storePath(): string {
-    return storePath(this.#options.homeDir);
+    return storePath(this.#options.piDentDir());
   }
 
   #accounts(notify: Notify | undefined): readonly Account[] {

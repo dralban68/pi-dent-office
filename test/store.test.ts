@@ -4,13 +4,13 @@ import { dirname } from "node:path";
 import { test } from "node:test";
 
 import { readStore, storePath, writeStore } from "../lib/store.ts";
-import { account, tempHome } from "./helpers.ts";
+import { account, piDentDirOf, tempHome } from "./helpers.ts";
 
 /** specs/office.md#token-store */
 
 test("a failed write leaves no temporary file and reports the error code without the home path", (t) => {
   const home = tempHome(t);
-  const path = storePath(home);
+  const path = storePath(piDentDirOf(home));
   mkdirSync(path, { recursive: true });
   assert.throws(
     () => writeStore(path, [account()]),
@@ -23,7 +23,7 @@ test("a failed write leaves no temporary file and reports the error code without
 
 test("a directory that cannot be created is the same error", (t) => {
   const home = tempHome(t);
-  const path = storePath(home);
+  const path = storePath(piDentDirOf(home));
   mkdirSync(dirname(dirname(path)), { recursive: true });
   writeStore(dirname(path), []);
   assert.throws(() => writeStore(path, []), {
@@ -32,7 +32,7 @@ test("a directory that cannot be created is the same error", (t) => {
 });
 
 test("one malformed entry makes the store hold no account", (t) => {
-  const path = storePath(tempHome(t));
+  const path = storePath(piDentDirOf(tempHome(t)));
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(
     path,

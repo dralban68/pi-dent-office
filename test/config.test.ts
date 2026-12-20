@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { DEFAULT_CLIENT_ID, parseLayer, resolveConfig } from "../lib/config.ts";
+import { join } from "node:path";
+
+import {
+  DEFAULT_CLIENT_ID,
+  loadOfficeConfig,
+  parseLayer,
+  piDentDir,
+  resolveConfig,
+} from "../lib/config.ts";
 
 /** specs/office.md#configuration */
 
@@ -26,6 +34,35 @@ test("defaults: the Graph CLI client; work on organizations, personal on consume
   }
   assert.equal(config.defaultAccount, undefined);
   assert.deepEqual(config.diagnostics, []);
+});
+
+test("piDentDir: PI_DENT_DIR is used as given when it has a non-whitespace character", () => {
+  assert.equal(piDentDir({ PI_DENT_DIR: "/x/y" }, "/h"), "/x/y");
+  assert.equal(piDentDir({ PI_DENT_DIR: " /x " }, "/h"), " /x ");
+});
+
+test("piDentDir: unset, empty or whitespace-only PI_DENT_DIR is <home>/.pi/pi-dent", () => {
+  const fallback = join("/h", ".pi", "pi-dent");
+  assert.equal(piDentDir({}, "/h"), fallback);
+  assert.equal(piDentDir({ PI_DENT_DIR: "" }, "/h"), fallback);
+  assert.equal(piDentDir({ PI_DENT_DIR: " \t" }, "/h"), fallback);
+});
+
+test("loadOfficeConfig: the global layer is <PI_DENT_DIR>/pi-dent.conf", () => {
+  const read: string[] = [];
+  loadOfficeConfig({
+    cwd: "/p",
+    homeDir: "/h",
+    env: { PI_DENT_DIR: "/d" },
+    readFile: (path) => {
+      read.push(path);
+      return undefined;
+    },
+  });
+  assert.deepEqual(read, [
+    join("/d", "pi-dent.conf"),
+    join("/p", ".pi", "pi-dent", "pi-dent.conf"),
+  ]);
 });
 
 test("each kind takes its own client ID, tenant and scopes", () => {

@@ -119,6 +119,7 @@ test("a real random nonce: 12 hex digits, same in both markers", async (t) => {
     now: () => Date.parse("2026-05-04T08:00:00.000Z"),
     sleep: async () => undefined,
     homeDir: home,
+    env: {},
     config: resolveConfig({}),
   });
   const result = await instance.tool.execute(

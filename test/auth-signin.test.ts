@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { test } from "node:test";
 
 import { Auth, type Prompter } from "../lib/auth.ts";
-import { storePath } from "../lib/store.ts";
+import { readStore, storePath } from "../lib/store.ts";
+import { createOffice } from "../lib/office.ts";
 import {
   CONFIG,
   GRAPH,
@@ -16,6 +17,7 @@ import {
   idToken,
   json,
   office,
+  piDentDirOf,
   signIn,
   tempHome,
   until,
@@ -214,7 +216,7 @@ test("a call that joins a running sign-in sees the minutes left", async (t) => {
       signal.throwIfAborted();
       clock += ms;
     },
-    homeDir: tempHome(t),
+    piDentDir: () => piDentDirOf(tempHome(t)),
     config: () => CONFIG,
   });
   const prompter = (): Prompter => ({ hasUI: false, notify: () => {} });
@@ -274,8 +276,9 @@ test("with a UI, the earlier failure is notified as an error and a new sign-in s
 
 test("the unreadable-store notice is used up only when shown, at level warning", async (t) => {
   const home = tempHome(t);
-  mkdirSync(dirname(storePath(home)), { recursive: true });
-  writeFileSync(storePath(home), "{not json");
+  const path = storePath(piDentDirOf(home));
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, "{not json");
   const o = office(home, {
     [`POST ${LOGIN}/devicecode`]: () => code(),
     [`POST ${LOGIN}/token`]: () => pending(),
@@ -287,7 +290,7 @@ test("the unreadable-store notice is used up only when shown, at level warning",
   o.auth.account("work", notify);
   o.auth.account("work", notify);
   assert.deepEqual(notices, [
-    { message: `Office: ignored the unreadable token store ${storePath(home)}`, level: "warning" },
+    { message: `Office: ignored the unreadable token store ${path}`, level: "warning" },
   ]);
   o.auth.logout("work");
 });
@@ -345,6 +348,26 @@ test("a failure after the call returned is notified at level error", async (t) =
     message: "Office: sign-in failed: expired_token",
     level: "error",
   });
+});
+
+test("through createOffice, PI_DENT_DIR holds the token store", async (t) => {
+  const home = tempHome(t);
+  const piDent = tempHome(t);
+  const fake = fakeFetch({
+    [`POST ${LOGIN}/devicecode`]: () => code(),
+    [`POST ${LOGIN}/token`]: () => tokens(),
+  });
+  const instance = createOffice({
+    fetch: fake.fetch,
+    now: () => NOW,
+    sleep: async () => undefined,
+    homeDir: home,
+    env: { PI_DENT_DIR: piDent },
+    config: CONFIG,
+  });
+  await instance.command("login work", () => {});
+  assert.equal(readStore(storePath(piDent)).accounts.length, 1);
+  assert.equal(existsSync(storePath(piDentDirOf(home))), false);
 });
 
 test("/office login still waits for the sign-in and ends with the outcome", async (t) => {
