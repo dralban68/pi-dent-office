@@ -11,6 +11,7 @@ import {
   callWithUI,
   json,
   office,
+  piDentDirOf,
   signIn,
   tempHome,
   until,
@@ -108,7 +109,7 @@ test("/office logout during a refresh stops it and the account stays removed", a
   release();
   assert.equal(await running, "Office: sign-in failed: stopped by /office logout");
   await settle();
-  assert.deepEqual(readStore(storePath(home)).accounts, []);
+  assert.deepEqual(readStore(storePath(piDentDirOf(home))).accounts, []);
 });
 
 test("the starter's notify shows the outcome after the starter stopped waiting", async (t) => {
@@ -257,8 +258,8 @@ test("invisible characters are removed from the error of a sign-in failure", asy
 
 test("a command without a UI does not use up the unreadable-store notice", async (t) => {
   const home = tempHome(t);
-  mkdirSync(dirname(storePath(home)), { recursive: true });
-  writeFileSync(storePath(home), "{not json");
+  mkdirSync(dirname(storePath(piDentDirOf(home))), { recursive: true });
+  writeFileSync(storePath(piDentDirOf(home)), "{not json");
   const o = office(home, {});
   await o.command("status");
   const notices: string[] = [];

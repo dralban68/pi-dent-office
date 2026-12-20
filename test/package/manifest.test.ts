@@ -118,7 +118,12 @@ test("the entry module loads with only the dependencies installed", async (t) =>
     mkdirSync(dirname(target), { recursive: true });
     symlinkSync(join(root, "node_modules", name), target, "dir");
   }
-  const result = await discoverAndLoadExtensions([join(stage, "index.ts")], stage);
+  const result = await discoverAndLoadExtensions(
+    [join(stage, "index.ts")],
+    stage,
+    // Why: an empty agent dir keeps the user's global extensions out of the count.
+    join(stage, "agent"),
+  );
   assert.deepEqual(result.errors, []);
   assert.equal(result.extensions.length, 1);
 });

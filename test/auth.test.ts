@@ -14,6 +14,7 @@ import {
   idToken,
   json,
   office,
+  piDentDirOf,
   signIn,
   tempHome,
   until,
@@ -68,14 +69,14 @@ test("without a UI, the prompt is the tool error and polling stores the account"
   await assert.rejects(call(o, params), { message: `${PROMPT} Then call Office again.` });
   const form = new URLSearchParams(o.requests[0]?.body);
   assert.match(form.get("scope") ?? "", /offline_access/);
-  for (let i = 0; i < 20 && readStore(storePath(home)).accounts.length === 0; i++) {
+  for (let i = 0; i < 20 && readStore(storePath(piDentDirOf(home))).accounts.length === 0; i++) {
     await new Promise((resolve) => setImmediate(resolve));
   }
-  const [stored] = readStore(storePath(home)).accounts;
+  const [stored] = readStore(storePath(piDentDirOf(home))).accounts;
   assert.equal(stored?.username, "ada@example.com");
   assert.equal(stored?.refreshToken, "refresh-2");
-  assert.equal(statSync(storePath(home)).mode & 0o777, 0o600);
-  assert.equal(statSync(dirname(storePath(home))).mode & 0o777, 0o700);
+  assert.equal(statSync(storePath(piDentDirOf(home))).mode & 0o777, 0o600);
+  assert.equal(statSync(dirname(storePath(piDentDirOf(home)))).mode & 0o777, 0o700);
   const { text } = await call(o, params);
   assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
 });
@@ -98,7 +99,7 @@ test("with a UI, the prompt is notified and shown, the call ends at once, and th
     message: "Office: work account signed in as unknown",
     level: "info",
   });
-  assert.equal(readStore(storePath(home)).accounts[0]?.username, "unknown");
+  assert.equal(readStore(storePath(piDentDirOf(home))).accounts[0]?.username, "unknown");
   const { text } = await call(o, params);
   assert.equal(text, "Office: teams.list_teams (work account)\nNo items.");
 });
@@ -143,7 +144,7 @@ test("an expired access token is refreshed and stored", async (t) => {
   assert.equal(form.get("grant_type"), "refresh_token");
   assert.equal(form.get("refresh_token"), "refresh-1");
   assert.equal(o.requests[1]?.headers.authorization, "Bearer access-3");
-  const [stored] = readStore(storePath(home)).accounts;
+  const [stored] = readStore(storePath(piDentDirOf(home))).accounts;
   assert.equal(stored?.refreshToken, "refresh-3");
   assert.equal(stored?.username, "ada@example.com");
 });
@@ -168,7 +169,7 @@ test("invalid_grant removes the account and starts a device sign-in", async (t) 
   });
   await assert.rejects(call(o, params), { message: `${PROMPT} Then call Office again.` });
   assert.equal(refreshes, 1);
-  assert.equal(readStore(storePath(home)).accounts.length, 0);
+  assert.equal(readStore(storePath(piDentDirOf(home))).accounts.length, 0);
   o.auth.logout("work");
 });
 
@@ -235,23 +236,26 @@ test("/office login reports the outcome once", async (t) => {
 
 test("an unreadable store is reported once and counts as no account", async (t) => {
   const home = tempHome(t);
-  mkdirSync(dirname(storePath(home)), { recursive: true });
-  writeFileSync(storePath(home), "{not json");
+  mkdirSync(dirname(storePath(piDentDirOf(home))), { recursive: true });
+  writeFileSync(storePath(piDentDirOf(home)), "{not json");
   const o = office(home, {});
   const notices: string[] = [];
   await o.command("status", (message) => notices.push(message));
   assert.deepEqual(notices, [
-    `Office: ignored the unreadable token store ${storePath(home)}`,
+    `Office: ignored the unreadable token store ${storePath(piDentDirOf(home))}`,
     "Office: work account not signed in\nOffice: personal account not signed in\nOffice: default account work",
   ]);
-  assert.equal(readFileSync(storePath(home), "utf8"), "{not json");
+  assert.equal(readFileSync(storePath(piDentDirOf(home)), "utf8"), "{not json");
 });
 
 test("a malformed account entry makes the store unreadable, not silently smaller", (t) => {
   const home = tempHome(t);
-  mkdirSync(dirname(storePath(home)), { recursive: true });
-  writeFileSync(storePath(home), JSON.stringify({ version: 1, accounts: [{ clientId: 1 }] }));
-  assert.equal(readStore(storePath(home)).unreadable, true);
+  mkdirSync(dirname(storePath(piDentDirOf(home))), { recursive: true });
+  writeFileSync(
+    storePath(piDentDirOf(home)),
+    JSON.stringify({ version: 1, accounts: [{ clientId: 1 }] }),
+  );
+  assert.equal(readStore(storePath(piDentDirOf(home))).unreadable, true);
 });
 
 test("personal and work accounts are stored side by side; personal uses the consumers tenant", async (t) => {
@@ -283,7 +287,7 @@ test("personal and work accounts are stored side by side; personal uses the cons
     /^User\.Read Mail\.ReadWrite .*Files\.ReadWrite\.All offline_access/,
   );
   assert.deepEqual(
-    readStore(storePath(home))
+    readStore(storePath(piDentDirOf(home)))
       .accounts.map((a) => a.tenant)
       .toSorted(),
     ["consumers", "organizations"],
