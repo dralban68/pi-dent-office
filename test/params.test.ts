@@ -15,7 +15,7 @@ test("service and action are checked first, in order", () => {
   );
   fails(
     { service: "outlook", action: "list_events" },
-    "Office: outlook has no action list_events; use one of list_messages, get_message, send_message, reply_message, list_attachments, download_attachment",
+    "Office: outlook has no action list_events; use one of list_messages, get_message, send_message, reply_message, create_draft, create_reply_draft, send_draft, list_attachments, download_attachment",
   );
 });
 

@@ -75,6 +75,16 @@ function message(source: Record<string, unknown>): Item {
   };
 }
 
+function textMessage(input: Input): Record<string, unknown> {
+  const { to = [], cc = [] } = input;
+  return {
+    subject: input.subject,
+    body: { contentType: "Text", content: input.body },
+    ...(to.length > 0 ? { toRecipients: recipients(to) } : {}),
+    ...(cc.length > 0 ? { ccRecipients: recipients(cc) } : {}),
+  };
+}
+
 export async function runOutlook(input: Input, graph: Graph, cwd: string): Promise<ActionOutput> {
   switch (input.action) {
     case "list_attachments": {
@@ -127,19 +137,30 @@ export async function runOutlook(input: Input, graph: Graph, cwd: string): Promi
       return { kind: "item", items: [item], more: false, body: bodyText(body.body) };
     }
     case "send_message": {
-      const message_: Record<string, unknown> = {
-        subject: input.subject,
-        body: { contentType: "Text", content: input.body },
-        toRecipients: recipients(input.to ?? []),
-      };
-      if ((input.cc ?? []).length > 0) message_.ccRecipients = recipients(input.cc ?? []);
       await graph.call({
         method: "POST",
         path: "/me/sendMail",
-        json: { message: message_, saveToSentItems: true },
+        json: { message: textMessage(input), saveToSentItems: true },
       });
       return writeOutput({});
     }
+    case "create_draft":
+      return writeOutput(
+        await graph.call({ method: "POST", path: "/me/messages", json: textMessage(input) }),
+      );
+    case "create_reply_draft": {
+      const verb = input.replyAll ? "createReplyAll" : "createReply";
+      return writeOutput(
+        await graph.call({
+          method: "POST",
+          path: `/me/messages/${seg(input.id ?? "")}/${verb}`,
+          json: { comment: input.body },
+        }),
+      );
+    }
+    case "send_draft":
+      await graph.call({ method: "POST", path: `/me/messages/${seg(input.id ?? "")}/send` });
+      return writeOutput({});
     default: {
       const verb = input.replyAll ? "replyAll" : "reply";
       await graph.call({

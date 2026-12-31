@@ -97,6 +97,83 @@ test("outlook.reply_message with replyAll", async (t) => {
   assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), { comment: "ok" });
 });
 
+/** specs/office.md#outlook */
+test("outlook.create_draft saves a text message and shows its id and link", async (t) => {
+  const { text, requests } = await run(
+    t,
+    {
+      [`POST ${GRAPH}/me/messages`]: () => json({ id: "d1", webLink: "https://outlook/d1" }, 201),
+    },
+    {
+      service: "outlook",
+      action: "create_draft",
+      to: ["a@example.com"],
+      cc: ["c@example.com"],
+      subject: "S",
+      body: "B",
+    },
+  );
+  assert.equal(requests.length, 1);
+  assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), {
+    subject: "S",
+    body: { contentType: "Text", content: "B" },
+    toRecipients: [{ emailAddress: { address: "a@example.com" } }],
+    ccRecipients: [{ emailAddress: { address: "c@example.com" } }],
+  });
+  assert.equal(
+    text,
+    "Office: outlook.create_draft (work account)\nDone.\nid: d1\nlink: https://outlook/d1",
+  );
+});
+
+/** specs/office.md#outlook */
+test("outlook.create_draft needs no recipient", async (t) => {
+  const { requests } = await run(
+    t,
+    { [`POST ${GRAPH}/me/messages`]: () => json({ id: "d1" }, 201) },
+    { service: "outlook", action: "create_draft", subject: "S", body: "B" },
+  );
+  assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), {
+    subject: "S",
+    body: { contentType: "Text", content: "B" },
+  });
+});
+
+/** specs/office.md#outlook */
+test("outlook.create_reply_draft drafts a reply, or a reply to all", async (t) => {
+  for (const [replyAll, verb] of [
+    [false, "createReply"],
+    [true, "createReplyAll"],
+  ] as const) {
+    const { text, requests } = await run(
+      t,
+      {
+        [`POST ${GRAPH}/me/messages/a%2Fb/${verb}`]: () =>
+          json({ id: "d2", webLink: "https://outlook/d2" }, 201),
+      },
+      { service: "outlook", action: "create_reply_draft", id: "a/b", body: "ok", replyAll },
+    );
+    assert.equal(requests.length, 1);
+    assert.deepEqual(JSON.parse(requests[0]?.body ?? ""), { comment: "ok" });
+    assert.equal(
+      text,
+      "Office: outlook.create_reply_draft (work account)\nDone.\nid: d2\nlink: https://outlook/d2",
+    );
+  }
+});
+
+/** specs/office.md#outlook */
+test("outlook.send_draft sends the draft without a request body", async (t) => {
+  const { text, requests } = await run(
+    t,
+    { [`POST ${GRAPH}/me/messages/d%2F1/send`]: () => new Response(null, { status: 202 }) },
+    { service: "outlook", action: "send_draft", id: "d/1" },
+  );
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0]?.body, "");
+  assert.equal(text, "Office: outlook.send_draft (work account)\nDone.");
+});
+
 test("outlook.get_message shows the body, cut at 20000 characters", async (t) => {
   const { text } = await run(
     t,

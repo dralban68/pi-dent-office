@@ -43,7 +43,7 @@ The extension MUST register exactly one tool, with `name` `Office` and `label` `
 | `cc`           | array of strings | Copy recipient email addresses                                                         |
 | `subject`      | string           | A mail or event subject                                                                |
 | `body`         | string           | Plain text: a mail body, reply, chat or channel message, event body or comment         |
-| `replyAll`     | boolean          | Reply to all recipients; default `false`                                               |
+| `replyAll`     | boolean          | Reply to all recipients, sent or as a draft; default `false`                           |
 | `start`        | string           | An ISO 8601 date-time                                                                  |
 | `end`          | string           | An ISO 8601 date-time                                                                  |
 | `timeZone`     | string           | The time zone of `start` and `end` for event writes; default `UTC`                     |
@@ -112,8 +112,8 @@ and `sharepoint.list_sites` are the tool error
 
 ### 2.4 Write confirmation {#write-confirmation}
 
-A write is `send_message`, `reply_message`, `create_event`, `update_event`, `delete_event`,
-`respond_event`, `send_channel_message`, `send_chat_message` or `upload_file`. When
+A write is `send_message`, `reply_message`, `create_draft`, `create_reply_draft`, `send_draft`,
+`create_event`, `update_event`, `delete_event`, `respond_event`, `send_channel_message`, `send_chat_message` or `upload_file`. When
 `office.confirmWrites` ([configuration](#configuration)) is `true`, after
 [account choice](#account-choice) and before sign-in:
 
@@ -159,19 +159,25 @@ percent-encoded as a URL path segment; a `path` is encoded segment by segment. L
 
 ### 3.1 Outlook {#outlook}
 
-| Action                | Requires                | Uses                       | Request                                                                |
-| --------------------- | ----------------------- | -------------------------- | ---------------------------------------------------------------------- |
-| `list_messages`       |                         | `folder`, `query`, `count` | `GET /me/mailFolders/{folder}/messages`; `folder` defaults to `inbox`  |
-| `get_message`         | `id`                    |                            | `GET /me/messages/{id}`                                                |
-| `send_message`        | `to`, `subject`, `body` | `cc`                       | `POST /me/sendMail`                                                    |
-| `reply_message`       | `id`, `body`            | `replyAll`                 | `POST /me/messages/{id}/reply`, or `/replyAll` when `replyAll`         |
-| `list_attachments`    | `id`                    | `count`                    | `GET /me/messages/{id}/attachments`                                    |
-| `download_attachment` | `id`, `attachmentId`    | `saveTo`                   | `GET /me/messages/{id}/attachments/{attachmentId}`, then its `/$value` |
+| Action                | Requires                | Uses                       | Request                                                                    |
+| --------------------- | ----------------------- | -------------------------- | -------------------------------------------------------------------------- |
+| `list_messages`       |                         | `folder`, `query`, `count` | `GET /me/mailFolders/{folder}/messages`; `folder` defaults to `inbox`      |
+| `get_message`         | `id`                    |                            | `GET /me/messages/{id}`                                                    |
+| `send_message`        | `to`, `subject`, `body` | `cc`                       | `POST /me/sendMail`                                                        |
+| `reply_message`       | `id`, `body`            | `replyAll`                 | `POST /me/messages/{id}/reply`, or `/replyAll` when `replyAll`             |
+| `create_draft`        | `subject`, `body`       | `to`, `cc`                 | `POST /me/messages`                                                        |
+| `create_reply_draft`  | `id`, `body`            | `replyAll`                 | `POST /me/messages/{id}/createReply`, or `/createReplyAll` when `replyAll` |
+| `send_draft`          | `id`                    |                            | `POST /me/messages/{id}/send`, without a request body                      |
+| `list_attachments`    | `id`                    | `count`                    | `GET /me/messages/{id}/attachments`                                        |
+| `download_attachment` | `id`, `attachmentId`    | `saveTo`                   | `GET /me/messages/{id}/attachments/{attachmentId}`, then its `/$value`     |
 
 `list_messages` without `query` MUST order by `receivedDateTime desc`; with `query` it MUST send
 `$search` set to `query` in double quotes, with each `"` in it removed, and no `$orderby`. Message
-requests MUST send `Prefer: outlook.body-content-type="text"`. `send_message` MUST send the body
-as `contentType` `Text` and save the message to Sent Items.
+requests MUST send `Prefer: outlook.body-content-type="text"`. `send_message` and `create_draft` MUST send
+the body as `contentType` `Text`, and `send_message` MUST save the message to Sent Items.
+`reply_message` and `create_reply_draft` MUST send `body` as the `comment`. `create_draft` and
+`create_reply_draft` leave an unsent message in the Drafts folder; its `id` and link are in the
+[tool result](#result), and `send_draft` takes that `id`.
 
 `list_attachments` and the first request of `download_attachment` MUST send `$select` set to
 `id,name,contentType,size,isInline`, so no attachment content is sent inline. An attachment's
@@ -560,6 +566,9 @@ or a peer; and the entry MUST load with only `dependencies` installed.
 
 - Office documents (`.docx`, `.xlsx`, `.pptx`) are not converted to text by `read_file`.
 - Paging beyond 50 items is not offered.
+- The [write confirmation](#write-confirmation) of `send_draft` shows the draft's `id`, not its
+  recipients, subject or text.
+- A saved draft cannot be changed or deleted through the tool.
 - Item and link attachments cannot be downloaded; neither can a file over 268435456 bytes.
 - A download is not resumed; an interrupted one starts again.
 - The containment check of [downloads](#downloads) works on path names: a process that replaces

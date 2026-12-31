@@ -36,6 +36,34 @@ test("dialog values are one line: line feeds shown, invisible characters removed
   );
 });
 
+/** specs/office.md#write-confirmation */
+test("the draft actions ask first, showing their used parameters", async (t) => {
+  const o = office(tempHome(t), {}, CONFIRM);
+  const cases = [
+    [
+      { action: "create_draft", to: ["a@b.c"], subject: "s", body: "b", replyAll: true },
+      "outlook.create_draft (work account)\nto: a@b.c\nsubject: s\nbody: b",
+    ],
+    [
+      { action: "create_reply_draft", id: "m1", body: "b", replyAll: true },
+      "outlook.create_reply_draft (work account)\nid: m1\nbody: b\nreplyAll: true",
+    ],
+    [{ action: "send_draft", id: "d1" }, "outlook.send_draft (work account)\nid: d1"],
+  ] as const;
+  for (const [params, expected] of cases) {
+    let message = "";
+    await assert.rejects(
+      call(o, { service: "outlook", ...params } as never, true, undefined, async (_title, m) => {
+        message = m;
+        return false;
+      }),
+      { message: `Office: outlook.${params.action} was not confirmed by the user` },
+    );
+    assert.equal(message, expected);
+  }
+  assert.equal(o.requests.length, 0);
+});
+
 test("dialog values cut at 200 units without splitting a surrogate pair", async (t) => {
   const { o, params } = reply(t, `${"a".repeat(199)}😀tail`);
   let message = "";

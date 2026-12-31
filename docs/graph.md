@@ -29,16 +29,19 @@ come from. Read before changing an action or the sign-in.
 
 ## Endpoints
 
-| Service    | Documentation                                                                                                                      |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Outlook    | <https://learn.microsoft.com/graph/api/resources/message> (list, get, sendMail, reply, replyAll)                                   |
-| Calendar   | <https://learn.microsoft.com/graph/api/resources/event> (calendarView, create, update, delete, accept, decline, tentativelyAccept) |
-| Teams      | <https://learn.microsoft.com/graph/api/resources/chatmessage>, `joinedTeams`, `channels`, `chats`                                  |
-| SharePoint | <https://learn.microsoft.com/graph/api/resources/driveitem>, `search/query`, `sites?search=`                                       |
+| Service    | Documentation                                                                                                                               |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Outlook    | <https://learn.microsoft.com/graph/api/resources/message> (list, get, create, send, sendMail, reply, replyAll, createReply, createReplyAll) |
+| Calendar   | <https://learn.microsoft.com/graph/api/resources/event> (calendarView, create, update, delete, accept, decline, tentativelyAccept)          |
+| Teams      | <https://learn.microsoft.com/graph/api/resources/chatmessage>, `joinedTeams`, `channels`, `chats`                                           |
+| SharePoint | <https://learn.microsoft.com/graph/api/resources/driveitem>, `search/query`, `sites?search=`                                                |
 
 - `Prefer: outlook.body-content-type="text"` returns message and event bodies as text;
   `Prefer: outlook.timezone="UTC"` returns event times in UTC.
 - `$search` on messages cannot be combined with `$orderby`.
+- `POST /me/messages`, `createReply` and `createReplyAll` answer 201 with the draft, its `id` and
+  `webLink` included (`Mail.ReadWrite`); `send` answers 202 with no body (`Mail.Send`). `createReply`
+  takes a `comment` or a message `body`, not both.
 - Channel and chat message lists accept `$top` up to 50.
 - Simple upload (`PUT …:/content`) takes files up to 250 MB; the spec caps it at 4 MiB of text.
 - Message attachments: <https://learn.microsoft.com/graph/api/attachment-get>. `GET

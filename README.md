@@ -9,12 +9,12 @@ Microsoft Graph: Outlook mail, the calendar, Teams chats and channels, and Share
   `action` picks what to do. List actions return ids that the get, reply, update and read actions
   take.
 
-  | Service      | Actions                                                                                                                                 |
-  | ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-  | `outlook`    | `list_messages`, `get_message`, `send_message`, `reply_message`, `list_attachments`, `download_attachment`                              |
-  | `calendar`   | `list_events`, `get_event`, `create_event`, `update_event`, `delete_event`, `respond_event`                                             |
-  | `teams`      | `list_teams`, `list_channels`, `list_channel_messages`, `send_channel_message`, `list_chats`, `list_chat_messages`, `send_chat_message` |
-  | `sharepoint` | `search`, `list_sites`, `list_files`, `read_file`, `upload_file`, `download_file`                                                       |
+  | Service      | Actions                                                                                                                                                        |
+  | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `outlook`    | `list_messages`, `get_message`, `send_message`, `reply_message`, `create_draft`, `create_reply_draft`, `send_draft`, `list_attachments`, `download_attachment` |
+  | `calendar`   | `list_events`, `get_event`, `create_event`, `update_event`, `delete_event`, `respond_event`                                                                    |
+  | `teams`      | `list_teams`, `list_channels`, `list_channel_messages`, `send_channel_message`, `list_chats`, `list_chat_messages`, `send_chat_message`                        |
+  | `sharepoint` | `search`, `list_sites`, `list_files`, `read_file`, `upload_file`, `download_file`                                                                              |
 
 - **Work and personal accounts.** A work or school account (Microsoft 365) and a personal Microsoft
   account (Outlook.com, Hotmail, Live) can be signed in side by side; the tool's `account`
@@ -27,6 +27,8 @@ Microsoft Graph: Outlook mail, the calendar, Teams chats and channels, and Share
   256 MiB, under the session's working directory: under its own name, or where `saveTo` (a relative
   path; a trailing `/` names a folder) says. They never overwrite a file or write outside the
   working directory.
+- **Drafts.** `create_draft` and `create_reply_draft` save a mail or a reply in the Drafts folder and
+  return a link to it, so you can edit and send it yourself; `send_draft` sends it from the agent.
 - **Writes are immediate.** Sending mail, posting to Teams, changing events and uploading files
   happen as soon as the agent calls the action.
 - **Sign-in with a device code.** The first call (or `/office login`) shows a code and the URL
